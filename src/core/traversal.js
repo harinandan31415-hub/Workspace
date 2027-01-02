@@ -149,6 +149,9 @@ export async function collectConversation(adapter, options = {}) {
       } catch {
         restored = false;
       }
+    } else {
+      // begin() failed before the adapter changed scroll position.
+      restored = true;
     }
     if (typeof adapter.dispose === "function") {
       try { adapter.dispose(); } catch { /* Best-effort observer cleanup. */ }

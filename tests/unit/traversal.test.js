@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { collectConversation } from "../../src/core/traversal.js";
+import { ExtractionError } from "../../src/core/errors.js";
 
 function makeAdapter({ batches, generating = false, restoreOk = true, stallAt = null, small = false } = {}) {
   let index = 0;
@@ -27,6 +28,7 @@ function makeAdapter({ batches, generating = false, restoreOk = true, stallAt = 
     get restored() { return restored; }
   };
 }
+
 const msg = (role, id, position) => ({
   role, sourceId: id, positionFromBottom: position,
   signature: role + "|" + id, contentBlockCount: 1, estimatedBytes: 20, text: id
@@ -93,6 +95,30 @@ test("fails closed when adjacent batches do not overlap", async () => {
     (error) => error.code === "BATCH_OVERLAP_MISSING"
   );
   assert.equal(adapter.restored, true);
+});
+
+test("begin failure preserves the original conversation detection error", async () => {
+  const adapter = {
+    async begin() { throw new ExtractionError("CONVERSATION_NOT_FOUND", "No conversation."); },
+    async dispose() {}
+  };
+  await assert.rejects(
+    collectConversation(adapter),
+    (error) => error.code === "CONVERSATION_NOT_FOUND"
+  );
+});
+
+test("cancellation before begin is reported as cancellation, not a restore failure", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const adapter = {
+    async begin() { throw new Error("begin should not be called"); },
+    async dispose() {}
+  };
+  await assert.rejects(
+    collectConversation(adapter, { signal: controller.signal }),
+    (error) => error.code === "CANCELLED"
+  );
 });
 
 test("scroll restoration failure overrides an otherwise successful capture", async () => {

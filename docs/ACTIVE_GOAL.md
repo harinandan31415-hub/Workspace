@@ -41,29 +41,30 @@ Develop a reliable, one-click Google Chrome Manifest V3 extension that extracts 
 - Audit manifest permissions, all outbound network primitives and destinations, persistence APIs, logging, DOM rendering, dependency versions/licenses, and bundled assets.
 - Inspect generated PDF output and validate parseability, page count, metadata, text order, links, code wrapping, and page-boundary behavior.
 - Verify the current branch HEAD and exact commit SHA after every repository write.
-- Run an authorized live ChatGPT smoke test only when an appropriate browser session is available; report it separately from fixtures.
+- Run an authorized live ChatGPT smoke test only when an appropriate browser session is available; report it separately from fixture testing.
 
 ## Progress
 - Repository identity and permissions verified: \`harinandan31415-hub/Workspace\`; admin and push access.
-- Default branch \`main\` has one initial README commit; it is read-only.
-- No existing pull requests, branches besides \`main\`, CI status checks, or workflow runs were found at project start.
-- Dedicated feature branch created from the exact \`main\` starting SHA.
-- Initial implementation covers Manifest V3, visible-DOM extraction, streamed traversal, independent integrity checks, PDFMake rendering, and unit/browser fixtures.
-- First GitHub Actions run failed before checkout completed: the repository uses SHA-256 Git object IDs, while the runner initialized its checkout with the default SHA-1 object format. The workflow now configures \`init.defaultObjectFormat=sha256\` before checkout; this fix awaits CI verification.
-- Corrected a null visual-position edge case in identity/completeness validation and ensured the PDF browser fixture creates its output directory.
+- Dedicated feature branch created from the exact initial \`main\` SHA; \`main\` remains unchanged.
+- Initial implementation includes Manifest V3, visible-DOM extraction, streamed traversal, PDFMake, PDF generation and browser fixtures.
+- CI run \`53303844674\` on commit \`24afcfa0408e35a55e10faf849ab20e39a60095d9a7e2a48315240476014e437\` completed successfully: 21 unit tests passed, 4 Playwright browser tests passed, source security audit passed, production dependency audit passed, and the unpacked extension build and artifact upload succeeded.
+- CI checkout required configuring Git's SHA-256 object format before checkout because the repository uses 64-character SHA-256 object IDs.
+- Added a 2,000-message exact-order virtualized test and corrected handling when adapter initialization fails; these new tests await CI validation.
+- Live ChatGPT compatibility, actual Chrome toolbar behavior and download initiation remain unverified.
 
 ## Current Checkpoint
 - Repository: \`harinandan31415-hub/Workspace\`.
 - Branch: \`feature/chatgpt-conversation-pdf-exporter\`.
-- Previous verified code commit: \`9411968e80225022b11271f873e88e38c07691af5fffdee44f25ddcb58aa38e5\`.
-- Current changes address CI's SHA-256 checkout incompatibility and position validation; verify the resulting commit SHA after publishing.
-- Automated application tests have not yet completed. The earlier CI attempt failed in checkout, so none of the app steps ran.
-- Live ChatGPT compatibility remains unverified.
+- Last fully CI-verified commit: \`24afcfa0408e35a55e10faf849ab20e39a60095d9a7e2a48315240476014e437\`.
+- Current changes add 2,000-message exact sequence coverage and preserve the original adapter initialization error when no scroll change occurred; verify the new commit and CI outcome.
+- The current CI artifact \`chatgpt-conversation-pdf-exporter\` is 801,791 bytes and retained until 2027-01-16 (14 days from upload).
+- Goal remains ACTIVE.
 
 ## Next Action
-Verify the SHA-256-configured CI checkout, then run and fix the unit tests, source audit, dependency audit, virtualized browser fixtures and extension build.
+Verify the 2,000-message browser test and new failure-path unit tests on CI, then pursue a dependency lockfile/package review and authorized live Chrome smoke test.
 
 ## Change History
 - 2027-01-02 — Initial goal recorded on the dedicated feature branch.
-- 2027-01-02 — Added the implementation foundation and browser fixtures; project remains active.
-- 2027-01-02 — Diagnosed the first CI failure as a SHA-256 repository checkout mismatch and prepared a pre-checkout format configuration.
+- 2027-01-02 — Implemented extension foundation, PDF renderer, integrity gate, tests, docs and CI.
+- 2027-01-02 — CI validated SHA-256 checkout, all 21 unit tests, all 4 browser tests, source/dependency audit and build.
+- 2027-01-02 — Expanded virtualized test coverage to 2,000 messages and corrected adapter begin error handling.

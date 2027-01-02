@@ -61,6 +61,7 @@ async function createFixture(page, count = 600) {
 }
 
 test("captures every item from a large virtualized conversation and restores scroll", async ({ page }) => {
+  test.setTimeout(120000);
   await createFixture(page, 600);
   await page.evaluate(() => { document.getElementById("scroller").scrollTop = 9000; });
   await page.waitForTimeout(50);
@@ -79,14 +80,42 @@ test("captures every item from a large virtualized conversation and restores scr
       scrollTop: document.getElementById("scroller").scrollTop
     };
   });
+  const expected = await page.evaluate(() => window.__fixtureData.map(({ id, role }) => "turn-" + id + "-" + role + "-0"));
+  expect(result.messageIds).toEqual(expected);
   expect(result.messageIds).toHaveLength(600);
-  expect(result.messageIds[0]).toContain("turn-0");
-  expect(result.messageIds[599]).toContain("turn-599");
   expect(result.streamedCount).toBe(600);
   expect(result.integrity.ok).toBe(true);
   expect(result.integrity.userMessages).toBe(300);
   expect(result.integrity.assistantMessages).toBe(300);
   expect(result.scrollTop).toBeCloseTo(initial, 0);
+});
+
+test("captures and exactly orders 2,000 messages across virtualized windows", async ({ page }) => {
+  test.setTimeout(120000);
+  await createFixture(page, 2000);
+  const result = await page.evaluate(async () => {
+    const adapter = window.__CGE_TEST__.createChatGPTAdapter({ stableIdleMs: 30, pollIntervalMs: 5 });
+    const output = await window.__CGE_TEST__.collectConversation(adapter, {
+      limits: {
+        maxMessages: 2500,
+        maxEstimatedBytes: 24 * 1024 * 1024,
+        maxDurationMs: 120000,
+        maxBatches: 3000,
+        settleTimeoutMs: 4000,
+        scrollOverlapRatio: 0.3
+      }
+    });
+    return {
+      ids: output.messages.map((message) => message.sourceId),
+      stats: output.integrity
+    };
+  });
+  const expected = await page.evaluate(() => window.__fixtureData.map(({ id, role }) => "turn-" + id + "-" + role + "-0"));
+  expect(result.ids).toEqual(expected);
+  expect(result.stats.messageCount).toBe(2000);
+  expect(result.stats.userMessages).toBe(1000);
+  expect(result.stats.assistantMessages).toBe(1000);
+  expect(result.stats.ok).toBe(true);
 });
 
 test("detects a generating response and restores the starting position", async ({ page }) => {

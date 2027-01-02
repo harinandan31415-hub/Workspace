@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Conversation PDF Exporter</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="panel" aria-live="polite">
+    <header class="header">
+      <span class="mark" aria-hidden="true">PDF</span>
+      <div>
+        <h1>Conversation export</h1>
+        <p class="subhead">Current ChatGPT conversation only</p>
+      </div>
+    </header>
+    <section class="status-area">
+      <p id="status" class="status">Preparing export…</p>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <p id="detail" class="detail">The export starts automatically.</p>
+    </section>
+    <div class="actions">
+      <button id="cancel" class="cancel" type="button">Cancel export</button>
+    </div>
+    <p class="privacy">Everything is processed locally. Conversation content is not uploaded or saved by this extension.</p>
+  </main>
+  <script src="vendor/pdfmake.min.js"></script>
+  <script src="vendor/vfs_fonts.js"></script>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

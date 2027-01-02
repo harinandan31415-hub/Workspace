@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "ChatGPT Conversation PDF Exporter",
+  "version": "0.1.0",
+  "description": "Export the currently open ChatGPT conversation to a local PDF.",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "Export this ChatGPT conversation to PDF",
+    "default_popup": "popup.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

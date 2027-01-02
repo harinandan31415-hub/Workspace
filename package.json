@@ -1,0 +1,25 @@
+{
+  "name": "chatgpt-complete-conversation-exporter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-only Chrome extension for exporting the currently open ChatGPT conversation to PDF.",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/unit/*.test.js",
+    "test:browser": "playwright test",
+    "lint": "node scripts/lint.mjs",
+    "audit:source": "node scripts/security-audit.mjs",
+    "audit": "npm audit --omit=dev --audit-level=high"
+  },
+  "dependencies": {
+    "pdfmake": "0.3.16"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "esbuild": "0.28.2"
+  }
+}

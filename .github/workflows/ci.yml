@@ -1,0 +1,44 @@
+name: Build and test
+on:
+  push:
+    branches:
+      - feature/chatgpt-conversation-pdf-exporter
+  pull_request:
+    branches:
+      - feature/chatgpt-conversation-pdf-exporter
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install pinned dependencies
+        run: npm install --no-audit --no-fund
+      - name: Syntax checks
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Source security audit
+        run: npm run audit:source
+      - name: Dependency audit
+        run: npm run audit
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser fixture tests
+        run: npm run test:browser
+      - name: Build unpacked extension
+        run: npm run build
+      - name: Upload unpacked extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: chatgpt-conversation-pdf-exporter
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

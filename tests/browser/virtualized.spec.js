@@ -16,9 +16,7 @@ test.beforeAll(async () => {
   });
 });
 
-test.afterAll(async () => {
-  await rm(bridgePath, { force: true });
-});
+test.afterAll(async () => { await rm(bridgePath, { force: true }); });
 
 async function createFixture(page, count = 600) {
   await page.setContent(
@@ -29,7 +27,6 @@ async function createFixture(page, count = 600) {
     '.message{font:14px sans-serif;white-space:pre-wrap}' +
     '</style></head><body><div id="scroller"><main id="conversation" data-thread-find-target="conversation"></main></div></body></html>'
   );
-
   await page.evaluate((total) => {
     const scroller = document.getElementById("scroller");
     const root = document.getElementById("conversation");
@@ -38,7 +35,6 @@ async function createFixture(page, count = 600) {
       text: index % 37 === 0 ? "identical repeated message" : "fixture message " + index,
       id: "turn-" + index
     }));
-
     const render = () => {
       const start = Math.max(0, Math.floor(scroller.scrollTop / 72) - 5);
       const end = Math.min(total, Math.ceil((scroller.scrollTop + scroller.clientHeight) / 72) + 6);
@@ -57,12 +53,10 @@ async function createFixture(page, count = 600) {
         root.append(turn);
       }
     };
-
     scroller.addEventListener("scroll", () => setTimeout(render, 15));
     render();
     window.__fixtureData = data;
   }, count);
-
   await page.addScriptTag({ path: bridgePath });
 }
 
@@ -71,13 +65,12 @@ test("captures every item from a large virtualized conversation and restores scr
   await page.evaluate(() => { document.getElementById("scroller").scrollTop = 9000; });
   await page.waitForTimeout(50);
   const initial = await page.evaluate(() => document.getElementById("scroller").scrollTop);
-
   const result = await page.evaluate(async () => {
-    const adapter = window.__CGE_TEST__.createChatGPTAdapter();
+    const adapter = window.__CGE_TEST__.createChatGPTAdapter({ stableIdleMs: 35, pollIntervalMs: 5 });
     const batches = [];
     const output = await window.__CGE_TEST__.collectConversation(adapter, {
       onBatch: async (messages) => batches.push(...messages),
-      limits: { maxMessages: 1000, maxEstimatedBytes: 8 * 1024 * 1024, settleTimeoutMs: 4000 }
+      limits: { maxMessages: 1000, maxEstimatedBytes: 8 * 1024 * 1024, settleTimeoutMs: 4000, scrollOverlapRatio: 0.3 }
     });
     return {
       messageIds: output.messages.map((message) => message.sourceId),
@@ -86,7 +79,6 @@ test("captures every item from a large virtualized conversation and restores scr
       scrollTop: document.getElementById("scroller").scrollTop
     };
   });
-
   expect(result.messageIds).toHaveLength(600);
   expect(result.messageIds[0]).toContain("turn-0");
   expect(result.messageIds[599]).toContain("turn-599");
@@ -106,7 +98,7 @@ test("detects a generating response and restores the starting position", async (
     document.getElementById("scroller").scrollTop = 200;
   });
   const result = await page.evaluate(async () => {
-    const adapter = window.__CGE_TEST__.createChatGPTAdapter();
+    const adapter = window.__CGE_TEST__.createChatGPTAdapter({ stableIdleMs: 20, pollIntervalMs: 5 });
     try {
       await window.__CGE_TEST__.collectConversation(adapter, { limits: { settleTimeoutMs: 2000 } });
       return { code: "NO_ERROR" };
@@ -128,12 +120,10 @@ test("supports the newer user-bubble and assistant-markdown DOM fallback", async
     '</article></main>'
   );
   await page.addScriptTag({ path: bridgePath });
-  const roles = await page.evaluate(() => {
-    const adapter = window.__CGE_TEST__.createChatGPTAdapter();
-    return adapter.captureBatch().then((snapshot) => snapshot.messages.map((message) => ({
-      role: message.role,
-      text: message.text
-    })));
+  const roles = await page.evaluate(async () => {
+    const adapter = window.__CGE_TEST__.createChatGPTAdapter({ stableIdleMs: 20, pollIntervalMs: 5 });
+    const snapshot = await adapter.captureBatch();
+    return snapshot.messages.map((message) => ({ role: message.role, text: message.text }));
   });
   expect(roles.map((message) => message.role)).toEqual(["user", "assistant"]);
   expect(roles[0].text).toContain("Question");

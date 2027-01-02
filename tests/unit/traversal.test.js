@@ -15,11 +15,7 @@ function makeAdapter({ batches, generating = false, restoreOk = true, stallAt = 
       return { top, max, clientHeight: 200, atStart: top <= 0, atEnd: top >= max - 1 };
     },
     async getStatus() { return { generating, loading: false, unresolvedContent: false }; },
-    async captureBatch() {
-      const result = batches[index];
-      if (!result) return { messages: [] };
-      return result;
-    },
+    async captureBatch() { return batches[index] || { messages: [] }; },
     async scrollOlder() {
       if (stallAt !== null && index >= stallAt) return;
       index += 1;
@@ -31,15 +27,9 @@ function makeAdapter({ batches, generating = false, restoreOk = true, stallAt = 
     get restored() { return restored; }
   };
 }
-
 const msg = (role, id, position) => ({
-  role,
-  sourceId: id,
-  positionFromBottom: position,
-  signature: role + "|" + id,
-  contentBlockCount: 1,
-  estimatedBytes: 20,
-  text: id
+  role, sourceId: id, positionFromBottom: position,
+  signature: role + "|" + id, contentBlockCount: 1, estimatedBytes: 20, text: id
 });
 
 test("traverses oldest-to-newest, streams batches, and restores the starting position", async () => {
@@ -78,18 +68,12 @@ test("supports streaming without retaining a returned copy of all messages", asy
 
 test("does not export while the assistant is generating", async () => {
   const adapter = makeAdapter({ batches: [], generating: true });
-  await assert.rejects(
-    collectConversation(adapter, { limits: { settleTimeoutMs: 1000 } }),
-    (error) => error.code === "GENERATION_IN_PROGRESS"
-  );
+  await assert.rejects(collectConversation(adapter), (error) => error.code === "GENERATION_IN_PROGRESS");
   assert.equal(adapter.restored, true);
 });
 
 test("fails if history stalls before the beginning", async () => {
-  const adapter = makeAdapter({
-    batches: [{ messages: [msg("user", "u1", 200)] }],
-    stallAt: 0
-  });
+  const adapter = makeAdapter({ batches: [{ messages: [msg("user", "u1", 200)] }], stallAt: 0 });
   await assert.rejects(
     collectConversation(adapter, { limits: { settleTimeoutMs: 1000, retriesPerScroll: 2 } }),
     (error) => error.code === "SCROLL_STALLED"
@@ -117,8 +101,5 @@ test("scroll restoration failure overrides an otherwise successful capture", asy
     batches: [{ messages: [msg("user", "u1", 100)] }],
     restoreOk: false
   });
-  await assert.rejects(
-    collectConversation(adapter, { limits: { settleTimeoutMs: 1000 } }),
-    (error) => error.code === "RESTORE_FAILED"
-  );
+  await assert.rejects(collectConversation(adapter), (error) => error.code === "RESTORE_FAILED");
 });

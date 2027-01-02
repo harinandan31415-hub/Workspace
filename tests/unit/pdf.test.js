@@ -4,20 +4,15 @@ import { buildDocumentDefinition, makePdfFilename, verifyMessagesForPdf } from "
 
 const messages = [
   {
-    role: "user",
-    identity: "u1",
-    positionFromBottom: 300,
-    timestamp: "2027-01-02T10:00:00.000Z",
+    role: "user", identity: "u1", positionFromBottom: 300, timestamp: "2027-01-02T10:00:00.000Z",
     blocks: [{ type: "paragraph", runs: [{ text: "Hello " }, { text: "bold", bold: true }] }]
   },
   {
-    role: "assistant",
-    identity: "a1",
-    positionFromBottom: 200,
+    role: "assistant", identity: "a1", positionFromBottom: 200,
     blocks: [
       { type: "heading", level: 2, runs: [{ text: "Details" }] },
       { type: "list", ordered: false, items: [[{ type: "paragraph", runs: [{ text: "one" }] }]] },
-      { type: "code", language: "js", text: "const x = 1;\\nconsole.log(x);" },
+      { type: "code", language: "js", text: "const x = 1;\nconsole.log(x);" },
       { type: "table", rows: [[{ text: "A" }, { text: "B" }], [{ text: "1" }, { text: "2" }]] },
       { type: "quote", blocks: [{ type: "paragraph", runs: [{ text: "quoted" }] }] },
       { type: "math", tex: "x^2 + y^2" },
@@ -28,15 +23,9 @@ const messages = [
 ];
 
 const integrity = {
-  ok: true,
-  messageCount: 2,
-  userMessages: 1,
-  assistantMessages: 1,
-  reachedBeginning: true,
-  reachedEnd: true,
-  loadingResolved: true,
-  generationInProgress: false,
-  scrollRestored: true
+  ok: true, messageCount: 2, userMessages: 1, assistantMessages: 1,
+  reachedBeginning: true, reachedEnd: true, loadingResolved: true,
+  generationInProgress: false, scrollRestored: true
 };
 
 test("PDF document definition preserves structured blocks and metadata", () => {
@@ -46,8 +35,7 @@ test("PDF document definition preserves structured blocks and metadata", () => {
   assert.ok(definition.footer);
   assert.ok(definition.content.some((item) => item.table));
   assert.ok(definition.content.some((item) => item.ul || item.ol));
-  const code = definition.content.find((item) => item.stack?.some((child) => child.style === "codeBlock"));
-  assert.ok(code);
+  assert.ok(definition.content.some((item) => item.stack?.some((child) => child.style === "codeBlock")));
   assert.ok(definition.content.some((item) => item.text === "Equation (source notation): x^2 + y^2"));
 });
 

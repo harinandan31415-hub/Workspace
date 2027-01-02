@@ -6,6 +6,7 @@ export function verifyIntegrity(input) {
   let assistants = 0;
   let blocks = 0;
   let bytes = 0;
+  let previousPosition = Infinity;
 
   if (!messages.length) errors.push("NO_MESSAGES");
   if (!input.startReached) errors.push("START_NOT_REACHED");
@@ -16,8 +17,6 @@ export function verifyIntegrity(input) {
   if (!input.restored) errors.push("SCROLL_NOT_RESTORED");
   if (!Number.isInteger(input.batches) || input.batches < 1) errors.push("NO_BATCHES");
 
-  let previousPosition = Infinity;
-  let allPositions = true;
   for (const message of messages) {
     if (message.role === "user") users += 1;
     else if (message.role === "assistant") assistants += 1;
@@ -25,20 +24,17 @@ export function verifyIntegrity(input) {
 
     if (!message.identity || identities.has(message.identity)) errors.push("DUPLICATE_OR_MISSING_IDENTITY");
     identities.add(message.identity);
-    blocks += Number(message.contentBlockCount || 0);
-    bytes += Number(message.estimatedBytes || 0);
 
     const position = Number(message.positionFromBottom);
     if (!Number.isFinite(position)) {
-      allPositions = false;
+      errors.push("ORDER_POSITION_MISSING");
     } else {
       if (position >= previousPosition) errors.push("ORDER_INVERSION");
       previousPosition = position;
     }
-  }
 
-  if (allPositions && messages.length > 1 && errors.includes("ORDER_INVERSION")) {
-    errors.push("POSITION_ORDER_INVALID");
+    blocks += Number(message.contentBlockCount || 0);
+    bytes += Number(message.estimatedBytes || 0);
   }
 
   return {

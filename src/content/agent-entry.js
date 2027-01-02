@@ -1,5 +1,5 @@
+import { ExtractionError, asExtractionError } from "../core/errors.js";
 import { collectConversation } from "../core/traversal.js";
-import { asExtractionError } from "../core/errors.js";
 import { createChatGPTAdapter } from "./chatgpt-adapter.js";
 
 (() => {
@@ -8,13 +8,14 @@ import { createChatGPTAdapter } from "./chatgpt-adapter.js";
 
   let active = null;
 
-  const send = async (payload) => {
+  async function send(payload) {
     try {
       await chrome.runtime.sendMessage(payload);
+      return true;
     } catch {
-      // The popup may have closed; its disconnect path will cancel the operation.
+      return false;
     }
-  };
+  }
 
   chrome.runtime.onMessage.addListener((message) => {
     if (!message || typeof message !== "object") return;
@@ -22,31 +23,58 @@ import { createChatGPTAdapter } from "./chatgpt-adapter.js";
       if (active && active.jobId === message.jobId) active.controller.abort();
       return;
     }
-    if (message.type !== "CGE_START" || active) return;
+    if (message.type !== "CGE_START") return;
+    if (active) {
+      void send({
+        type: "CGE_ERROR",
+        jobId: message.jobId,
+        code: "EXPORT_ALREADY_RUNNING",
+        message: "An export is already running in this tab."
+      });
+      return;
+    }
 
-    const controller = new AbortController();
-    const job = { jobId: message.jobId, controller };
+    const job = { jobId: message.jobId, controller: new AbortController() };
     active = job;
 
     const run = async () => {
       try {
-        await send({ type: "CGE_PROGRESS", jobId: job.jobId, phase: "detecting" });
+        if (!await send({ type: "CGE_PROGRESS", jobId: job.jobId, phase: "detecting" })) {
+          throw new ExtractionError("POPUP_DISCONNECTED", "The export window closed. Reopen it to start again.");
+        }
+
         const adapter = createChatGPTAdapter();
         const result = await collectConversation(adapter, {
-          signal: controller.signal,
+          signal: job.controller.signal,
+          includeMessages: false,
           onProgress: async (progress) => {
-            await send({ type: "CGE_PROGRESS", jobId: job.jobId, ...progress });
+            if (!await send({ type: "CGE_PROGRESS", jobId: job.jobId, ...progress })) {
+              throw new ExtractionError("POPUP_DISCONNECTED", "The export window closed. Reopen it to start again.");
+            }
+          },
+          onBatch: async (messages) => {
+            if (!await send({ type: "CGE_BATCH", jobId: job.jobId, messages })) {
+              throw new ExtractionError("POPUP_DISCONNECTED", "The export window closed. Reopen it to start again.");
+            }
           }
         });
-        for (let offset = 0; offset < result.messages.length; offset += 8) {
-          if (controller.signal.aborted) throw new Error("CANCELLED");
-          const batch = result.messages.slice(offset, offset + 8);
-          await send({ type: "CGE_BATCH", jobId: job.jobId, messages: batch });
+
+        if (!await send({
+          type: "CGE_COMPLETE",
+          jobId: job.jobId,
+          integrity: result.integrity,
+          metadata: result.metadata
+        })) {
+          throw new ExtractionError("POPUP_DISCONNECTED", "The export window closed before PDF generation.");
         }
-        await send({ type: "CGE_COMPLETE", jobId: job.jobId, integrity: result.integrity });
       } catch (error) {
         const safe = asExtractionError(error);
-        await send({ type: "CGE_ERROR", jobId: job.jobId, code: safe.code, message: safe.message });
+        await send({
+          type: "CGE_ERROR",
+          jobId: job.jobId,
+          code: safe.code,
+          message: safe.message
+        });
       } finally {
         active = null;
       }

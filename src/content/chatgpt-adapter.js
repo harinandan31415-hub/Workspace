@@ -9,22 +9,18 @@ const ROLE_SELECTOR = [
   '[data-chatgpt-search-unit-key$=":user"]',
   '[data-chatgpt-search-unit-key$=":assistant"]'
 ].join(",");
-
 const TURN_SELECTOR = '[data-turn-key], [data-testid^="conversation-turn-"]';
+const UNIT_SELECTOR = '[data-chatgpt-search-unit-key$=":user"], [data-chatgpt-search-unit-key$=":assistant"]';
 
 function safeQueryAll(root, selector) {
-  try {
-    return Array.from(root.querySelectorAll(selector));
-  } catch {
-    return [];
-  }
+  try { return Array.from(root.querySelectorAll(selector)); }
+  catch { return []; }
 }
 
 function isDisplayed(element, win) {
   if (!element || element.nodeType !== 1 || element.getAttribute("aria-hidden") === "true") return false;
   const style = win.getComputedStyle(element);
-  if (style.display === "none" || style.visibility === "hidden") return false;
-  return true;
+  return style.display !== "none" && style.visibility !== "hidden";
 }
 
 function roleOf(element) {
@@ -36,12 +32,19 @@ function roleOf(element) {
   return suffix ? suffix[1] : null;
 }
 
+function turnOf(element) {
+  return element.closest(TURN_SELECTOR);
+}
+
+function stableTurnKey(turn) {
+  return turn && (turn.getAttribute("data-turn-key") || turn.getAttribute("data-testid"));
+}
+
 function discoverRoot(doc) {
   const modern = doc.querySelector('[data-thread-find-target="conversation"]');
-  if (modern) return modern;
+  if (modern && isDisplayed(modern, doc.defaultView)) return modern;
   const main = doc.querySelector("main");
-  if (main && main.querySelector(TURN_SELECTOR)) return main;
-  if (main && main.querySelector(ROLE_SELECTOR)) return main;
+  if (main && (main.querySelector(TURN_SELECTOR) || main.querySelector(ROLE_SELECTOR))) return main;
   throw new ExtractionError("CONVERSATION_NOT_FOUND", "Open a ChatGPT conversation before using this extension.");
 }
 
@@ -55,32 +58,96 @@ function findScroller(root, doc, win) {
     current = current.parentElement;
   }
   const scrollingElement = doc.scrollingElement || doc.documentElement;
-  if (scrollingElement && scrollingElement.scrollHeight > scrollingElement.clientHeight + 2) {
-    return scrollingElement;
-  }
+  if (scrollingElement && scrollingElement.scrollHeight > scrollingElement.clientHeight + 2) return scrollingElement;
   throw new ExtractionError("SCROLLER_NOT_FOUND", "The conversation scroll area could not be identified safely.");
 }
 
-function findTurn(element) {
-  if (typeof element.closest !== "function") return null;
-  return element.closest(TURN_SELECTOR);
+function candidatePriority(element) {
+  if (element.hasAttribute("data-chatgpt-search-unit-key")) return 4;
+  if (element.hasAttribute("data-message-author-role")) return 3;
+  if (element.hasAttribute("data-conversation-role")) return 2;
+  return 1;
+}
+
+function visibleMessageElements(root, win) {
+  const raw = [];
+  if (root.matches && root.matches(ROLE_SELECTOR)) raw.push(root);
+  raw.push(...safeQueryAll(root, ROLE_SELECTOR));
+
+  const unitTurnRoles = new Set();
+  for (const element of raw) {
+    if (!element.hasAttribute("data-chatgpt-search-unit-key")) continue;
+    const role = roleOf(element);
+    const turn = turnOf(element);
+    const key = stableTurnKey(turn);
+    if (key && role) unitTurnRoles.add(key + "|" + role);
+  }
+
+  const selected = new Map();
+  for (const element of raw) {
+    const role = roleOf(element);
+    if (!role || !isDisplayed(element, win)) continue;
+    const turn = turnOf(element);
+    const turnKey = stableTurnKey(turn);
+    if (!element.hasAttribute("data-chatgpt-search-unit-key") && turnKey && unitTurnRoles.has(turnKey + "|" + role)) {
+      continue;
+    }
+    const directId = element.getAttribute("data-message-id")
+      || element.getAttribute("data-chatgpt-selection-message-id");
+    const unitId = element.getAttribute("data-chatgpt-search-unit-key");
+    const key = unitId
+      ? "unit|" + unitId
+      : directId
+        ? "message|" + role + "|" + directId
+        : "turn|" + (turnKey || "unknown") + "|" + role;
+    const current = selected.get(key);
+    if (!current || candidatePriority(element) > candidatePriority(current)) selected.set(key, element);
+  }
+
+  const byRoleAndTurn = new Set(Array.from(selected.values()).map((element) => {
+    const turn = turnOf(element);
+    return (stableTurnKey(turn) || "unknown") + "|" + roleOf(element);
+  }));
+
+  for (const [selector, role] of [
+    ['[data-user-message-bubble="true"]', "user"],
+    ['[data-markdown-text-style="assistant-message"]', "assistant"]
+  ]) {
+    for (const element of safeQueryAll(root, selector)) {
+      const turn = turnOf(element);
+      const turnKey = stableTurnKey(turn);
+      const groupKey = (turnKey || "unknown") + "|" + role;
+      if (!isDisplayed(element, win) || byRoleAndTurn.has(groupKey)) continue;
+      selected.set("fallback|" + groupKey, element);
+      byRoleAndTurn.add(groupKey);
+    }
+  }
+
+  return Array.from(selected.values()).sort((a, b) => {
+    const relation = a.compareDocumentPosition(b);
+    return relation & 2 ? 1 : relation & 4 ? -1 : 0;
+  });
 }
 
 function sourceIdentifier(element, turn, role, roleIndex) {
-  const direct = element.getAttribute("data-message-id")
-    || element.getAttribute("data-turn-id")
-    || element.getAttribute("data-chatgpt-search-unit-key");
-  const turnId = turn && (turn.getAttribute("data-turn-key") || turn.getAttribute("data-testid"));
-  const raw = direct || turnId;
-  return raw ? String(raw) + ":" + role + ":" + roleIndex : null;
+  const direct = element.getAttribute("data-chatgpt-selection-message-id")
+    || element.getAttribute("data-message-id");
+  const unit = element.getAttribute("data-chatgpt-search-unit-key");
+  if (direct) return "message-" + direct + "-" + role;
+  if (unit) return "unit-" + unit;
+  const turnKey = stableTurnKey(turn);
+  return turnKey ? "turn-" + turnKey + "-" + role + "-" + roleIndex : null;
 }
 
-function contentElement(element, role) {
+function contentElement(element, turn, role) {
+  const target = turn || element;
   if (role === "user") {
-    return element.querySelector('[data-user-message-bubble="true"]') || element;
+    if (element.matches && element.matches('[data-user-message-bubble="true"]')) return element;
+    return target.querySelector('[data-user-message-bubble="true"]') || element;
   }
-  return element.querySelector('[data-markdown-text-style="assistant-message"]')
-    || element.querySelector(".markdown")
+  if (element.matches && element.matches('[data-markdown-text-style="assistant-message"]')) return element;
+  return target.querySelector('[data-markdown-text-style="assistant-message"]')
+    || target.querySelector(".markdown")
     || element;
 }
 
@@ -89,31 +156,32 @@ function safeLink(href, doc) {
   try {
     const url = new URL(href, doc.location.href);
     return ["https:", "http:", "mailto:"].includes(url.protocol) ? url.href : null;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
-function inlineRuns(node, inherited = {}, doc) {
+function inlineRuns(node, doc) {
   const runs = [];
-  const visit = (child, marks) => {
+  const visit = (child, marks = {}) => {
     if (child.nodeType === 3) {
-      const text = child.nodeValue.replace(/[\\t\\r\\n ]+/g, " ");
+      const text = child.nodeValue.replace(/[\t\r\n ]+/g, " ");
       if (text) runs.push({ text, ...marks });
       return;
     }
     if (child.nodeType !== 1) return;
     const element = child;
     const tag = element.tagName.toLowerCase();
-    if (["button", "script", "style", "svg", "nav", "form", "textarea"].includes(tag)) return;
+    if (["button", "script", "style", "nav", "form", "textarea", "input"].includes(tag)) return;
     if (element.getAttribute("aria-hidden") === "true") return;
     if (tag === "br") {
-      runs.push({ text: "\\n", ...marks });
+      runs.push({ text: "\n", ...marks });
       return;
     }
     if (tag === "img") {
-      const alt = element.getAttribute("alt") || "image";
-      runs.push({ text: "[Image: " + alt + "]", ...marks, unsupported: true });
+      runs.push({ text: "[Image: " + (element.getAttribute("alt") || "image") + "]", ...marks });
+      return;
+    }
+    if (tag === "svg" || tag === "canvas" || tag === "video" || tag === "audio" || tag === "iframe") {
+      runs.push({ text: "[Embedded " + tag + " content is represented by this notice.]", ...marks });
       return;
     }
     const next = { ...marks };
@@ -126,7 +194,7 @@ function inlineRuns(node, inherited = {}, doc) {
     }
     for (const grandchild of Array.from(element.childNodes)) visit(grandchild, next);
   };
-  for (const child of Array.from(node.childNodes || [])) visit(child, inherited);
+  for (const child of Array.from(node.childNodes || [])) visit(child);
   return runs;
 }
 
@@ -134,16 +202,9 @@ function plainRuns(runs) {
   return runs.map((run) => run.text).join("").trim();
 }
 
-function extractMath(element) {
-  const annotation = element.querySelector('annotation[encoding="application/x-tex"], annotation[encoding="application/tex"]');
-  if (annotation && annotation.textContent.trim()) return annotation.textContent.trim();
-  const aria = element.getAttribute("aria-label");
-  return aria && /math|equation|formula/i.test(aria) ? aria : null;
-}
-
 function captureImage(element, doc) {
   if (!element.complete || !element.naturalWidth || !element.naturalHeight) return null;
-  const limit = 1800;
+  const limit = 1200;
   const scale = Math.min(1, limit / Math.max(element.naturalWidth, element.naturalHeight));
   const canvas = doc.createElement("canvas");
   canvas.width = Math.max(1, Math.round(element.naturalWidth * scale));
@@ -153,9 +214,16 @@ function captureImage(element, doc) {
     if (!context) return null;
     context.drawImage(element, 0, 0, canvas.width, canvas.height);
     return canvas.toDataURL("image/png");
-  } catch {
-    return null;
-  }
+  } catch { return null; }
+}
+
+function mathText(element) {
+  const annotation = element.querySelector('annotation[encoding="application/x-tex"], annotation[encoding="application/tex"]');
+  if (annotation && annotation.textContent.trim()) return annotation.textContent.trim();
+  const aria = element.getAttribute("aria-label");
+  if (aria && aria.trim()) return aria.trim();
+  const text = element.textContent.trim();
+  return text || null;
 }
 
 function extractBlocks(root, doc) {
@@ -163,14 +231,13 @@ function extractBlocks(root, doc) {
   let paragraph = [];
 
   const flushParagraph = () => {
-    const meaningful = plainRuns(paragraph);
-    if (meaningful) blocks.push({ type: "paragraph", runs: paragraph });
+    if (plainRuns(paragraph)) blocks.push({ type: "paragraph", runs: paragraph });
     paragraph = [];
   };
 
   const processBlock = (element) => {
     const tag = element.tagName.toLowerCase();
-    if (["button", "script", "style", "svg", "nav", "form", "textarea", "input"].includes(tag)) return;
+    if (["button", "script", "style", "nav", "form", "textarea", "input"].includes(tag)) return;
     if (element.getAttribute("aria-hidden") === "true") return;
 
     if (tag === "pre") {
@@ -181,26 +248,29 @@ function extractBlocks(root, doc) {
       blocks.push({
         type: "code",
         language: language ? language[1] : null,
-        text: (codeNode || element).textContent.replace(/\\r\\n?/g, "\\n")
+        text: (codeNode || element).textContent.replace(/\r\n?/g, "\n")
       });
       return;
     }
     if (/^h[1-6]$/.test(tag)) {
       flushParagraph();
-      blocks.push({ type: "heading", level: Number(tag.slice(1)), runs: inlineRuns(element, {}, doc) });
+      blocks.push({ type: "heading", level: Number(tag.slice(1)), runs: inlineRuns(element, doc) });
       return;
     }
     if (tag === "table") {
       flushParagraph();
       const rows = safeQueryAll(element, "tr").map((row) =>
-        Array.from(row.children).filter((cell) => ["TD", "TH"].includes(cell.tagName)).map((cell) => inlineRuns(cell, {}, doc))
+        Array.from(row.children)
+          .filter((cell) => ["TD", "TH"].includes(cell.tagName))
+          .map((cell) => inlineRuns(cell, doc))
       ).filter((row) => row.length);
       if (rows.length) blocks.push({ type: "table", rows });
       return;
     }
     if (tag === "ul" || tag === "ol") {
       flushParagraph();
-      const items = Array.from(element.children).filter((child) => child.tagName === "LI")
+      const items = Array.from(element.children)
+        .filter((child) => child.tagName === "LI")
         .map((item) => extractBlocks(item, doc));
       blocks.push({ type: "list", ordered: tag === "ol", items });
       return;
@@ -215,16 +285,19 @@ function extractBlocks(root, doc) {
       const data = captureImage(element, doc);
       blocks.push(data
         ? { type: "image", data, alt: element.getAttribute("alt") || "" }
-        : { type: "notice", text: "[Image could not be embedded from the content already loaded in this page.]" });
+        : { type: "notice", text: "[Image unavailable for safe local embedding: " + (element.getAttribute("alt") || "image") + ".]" });
+      return;
+    }
+    if (["svg", "canvas", "video", "audio", "iframe"].includes(tag)) {
+      flushParagraph();
+      blocks.push({ type: "notice", text: "[Embedded " + tag + " content is not available as a static local image.]" });
       return;
     }
     if (tag === "math" || element.classList.contains("katex-display") || element.querySelector("annotation[encoding='application/x-tex']")) {
-      const tex = extractMath(element);
-      if (tex) {
-        flushParagraph();
-        blocks.push({ type: "math", tex });
-        return;
-      }
+      flushParagraph();
+      const value = mathText(element);
+      blocks.push({ type: "math", tex: value || "[Mathematical notation could not be read from the visible page.]" });
+      return;
     }
     if (tag === "hr") {
       flushParagraph();
@@ -233,24 +306,23 @@ function extractBlocks(root, doc) {
     }
 
     const blockChildren = Array.from(element.children).some((child) =>
-      /^(P|DIV|SECTION|ARTICLE|H[1-6]|PRE|TABLE|UL|OL|BLOCKQUOTE|FIGURE)$/.test(child.tagName)
+      /^(P|DIV|SECTION|ARTICLE|H[1-6]|PRE|TABLE|UL|OL|BLOCKQUOTE|FIGURE|IMG|SVG|CANVAS|VIDEO|AUDIO|IFRAME)$/.test(child.tagName)
     );
     if (blockChildren) {
       flushParagraph();
       for (const child of Array.from(element.childNodes)) {
-        if (child.nodeType === 3 && child.nodeValue.trim()) paragraph.push({ text: child.nodeValue.replace(/[\\t\\r\\n ]+/g, " ") });
+        if (child.nodeType === 3 && child.nodeValue.trim()) paragraph.push({ text: child.nodeValue.replace(/[\t\r\n ]+/g, " ") });
         else if (child.nodeType === 1) processBlock(child);
       }
       flushParagraph();
       return;
     }
-
-    paragraph.push(...inlineRuns(element, {}, doc));
+    paragraph.push(...inlineRuns(element, doc));
   };
 
   for (const child of Array.from(root.childNodes || [])) {
     if (child.nodeType === 3) {
-      const text = child.nodeValue.replace(/[\\t\\r\\n ]+/g, " ");
+      const text = child.nodeValue.replace(/[\t\r\n ]+/g, " ");
       if (text.trim()) paragraph.push({ text });
     } else if (child.nodeType === 1) {
       processBlock(child);
@@ -260,56 +332,10 @@ function extractBlocks(root, doc) {
   return blocks;
 }
 
-function visibleMessageElements(root, win) {
-  const wrappers = [];
-  if (root.matches && root.matches(TURN_SELECTOR)) wrappers.push(root);
-  wrappers.push(...safeQueryAll(root, TURN_SELECTOR));
-  const results = [];
-  const seen = new Set();
-  const appendRoleChildren = (scope) => {
-    const candidates = [];
-    if (roleOf(scope)) candidates.push(scope);
-    candidates.push(...safeQueryAll(scope, ROLE_SELECTOR));
-    for (const candidate of candidates) {
-      if (seen.has(candidate) || !isDisplayed(candidate, win)) continue;
-      const nested = safeQueryAll(candidate, ROLE_SELECTOR).some((child) => child !== candidate && roleOf(child));
-      if (nested) continue;
-      if (!candidate.textContent.trim() && !candidate.querySelector("img,table,pre,math")) continue;
-      seen.add(candidate);
-      results.push(candidate);
-    }
-  };
-
-  if (wrappers.length) {
-    for (const wrapper of wrappers) appendRoleChildren(wrapper);
-  } else {
-    appendRoleChildren(root);
-  }
-
-  if (!results.length) {
-    const fallbacks = [
-      ['[data-user-message-bubble="true"]', "user"],
-      ['[data-markdown-text-style="assistant-message"]', "assistant"]
-    ];
-    for (const [selector, role] of fallbacks) {
-      for (const element of safeQueryAll(root, selector)) {
-        const owner = element.closest(TURN_SELECTOR) || element;
-        if (!seen.has(owner) && isDisplayed(element, win)) {
-          seen.add(owner);
-          results.push(owner);
-        }
-        owner.__cgeFallbackRole = role;
-      }
-    }
-  }
-  return results.sort((a, b) => {
-    const relation = a.compareDocumentPosition(b);
-    return relation & 2 ? 1 : relation & 4 ? -1 : 0;
-  });
-}
-
-function timestampFor(element) {
-  const time = element.querySelector("time[datetime]") || element.closest("time[datetime]");
+function timestampFor(element, turn) {
+  const time = element.querySelector("time[datetime]")
+    || (turn && turn.querySelector("time[datetime]"))
+    || element.closest("time[datetime]");
   if (!time) return null;
   const value = time.getAttribute("datetime");
   if (!value) return null;
@@ -325,12 +351,16 @@ function findAnchor(root, container, win) {
     return rect.bottom >= containerRect.top && rect.top <= containerRect.bottom;
   });
   if (!anchor) return null;
-  const turn = findTurn(anchor);
-  const attribute = anchor.hasAttribute("data-message-id") ? "data-message-id"
-    : anchor.hasAttribute("data-turn-key") ? "data-turn-key"
-      : turn && turn.hasAttribute("data-turn-key") ? "data-turn-key" : null;
-  const value = attribute ? (anchor.getAttribute(attribute) || (turn && turn.getAttribute(attribute))) : null;
-  return value ? { attribute, value, top: anchor.getBoundingClientRect().top - containerRect.top } : null;
+  const turn = turnOf(anchor);
+  if (turn && turn.hasAttribute("data-turn-key")) {
+    return {
+      attribute: "data-turn-key",
+      value: turn.getAttribute("data-turn-key"),
+      top: anchor.getBoundingClientRect().top - containerRect.top
+    };
+  }
+  const id = anchor.getAttribute("data-message-id");
+  return id ? { attribute: "data-message-id", value: id, top: anchor.getBoundingClientRect().top - containerRect.top } : null;
 }
 
 export function createChatGPTAdapter({ doc = document, win = window } = {}) {
@@ -364,21 +394,21 @@ export function createChatGPTAdapter({ doc = document, win = window } = {}) {
     };
   };
 
-  const stopGeneration = () => {
-    const buttons = safeQueryAll(doc, "button");
-    return buttons.some((button) => {
-      if (!isDisplayed(button, win)) return false;
-      const label = (button.getAttribute("aria-label") || "") + " " + (button.getAttribute("data-testid") || "") + " " + button.textContent;
-      return /stop[- ]?(generating|streaming|response)|stop response/i.test(label);
-    });
-  };
+  const stopGeneration = () => safeQueryAll(doc, "button").some((button) => {
+    if (!isDisplayed(button, win)) return false;
+    const label = (button.getAttribute("aria-label") || "")
+      + " " + (button.getAttribute("data-testid") || "")
+      + " " + button.textContent;
+    return /stop[- ]?(generating|streaming|response)|stop response/i.test(label);
+  });
 
   const loadingState = () => {
     const selectors = [
       '[aria-busy="true"]',
       '[data-is-streaming="true"]',
       '[data-testid*="skeleton"]',
-      '[data-testid*="loading-indicator"]'
+      '[data-testid*="loading-indicator"]',
+      '[data-testid*="history-loading"]'
     ];
     return selectors.some((selector) => Boolean(root.querySelector(selector)));
   };
@@ -392,20 +422,25 @@ export function createChatGPTAdapter({ doc = document, win = window } = {}) {
     const scrollTop = Number(container.scrollTop || 0);
 
     for (const element of elements) {
-      const fallback = element.__cgeFallbackRole;
-      const role = roleOf(element) || fallback;
+      const role = roleOf(element)
+        || (element.matches('[data-user-message-bubble="true"]') ? "user" : null)
+        || (element.matches('[data-markdown-text-style="assistant-message"]') ? "assistant" : null);
       if (role !== "user" && role !== "assistant") continue;
-      const turn = findTurn(element);
-      const roleIndexKey = (turn || root) + ":" + role;
+      const turn = turnOf(element);
+      const turnKey = stableTurnKey(turn) || "document";
+      const roleIndexKey = turnKey + "|" + role;
       const roleIndex = roleCounts.get(roleIndexKey) || 0;
       roleCounts.set(roleIndexKey, roleIndex + 1);
-      const content = contentElement(element, role);
+
+      const content = contentElement(element, turn, role);
       const blocks = extractBlocks(content, doc);
       if (!blocks.length) {
         const plain = content.textContent.trim();
         if (plain) blocks.push({ type: "paragraph", runs: [{ text: plain }] });
+        else blocks.push({ type: "notice", text: "[This visible message contains no extractable text.]" });
       }
-      const rect = content.getBoundingClientRect();
+
+      const rect = element.getBoundingClientRect();
       const topInContainer = rect.top - containerRect.top;
       const bottomDistance = scrollHeight - scrollTop - topInContainer;
       const sourceId = sourceIdentifier(element, turn, role, roleIndex);
@@ -413,7 +448,7 @@ export function createChatGPTAdapter({ doc = document, win = window } = {}) {
         role,
         sourceId,
         positionFromBottom: Number.isFinite(bottomDistance) ? bottomDistance : null,
-        timestamp: timestampFor(element),
+        timestamp: timestampFor(element, turn),
         blocks,
         contentBlockCount: blocks.length,
         estimatedBytes: 0
@@ -422,10 +457,9 @@ export function createChatGPTAdapter({ doc = document, win = window } = {}) {
         if (block.type === "paragraph" || block.type === "heading") return plainRuns(block.runs || []);
         if (block.type === "code") return block.text;
         if (block.type === "math") return block.tex;
-        if (block.type === "table") return block.rows.map((row) => row.map(plainRuns).join(" | ")).join("\\n");
-        if (block.type === "list") return block.items.map((items) => items.map((item) => item.type === "paragraph" ? plainRuns(item.runs) : "").join(" ")).join("\\n");
+        if (block.type === "table") return block.rows.map((row) => row.map(plainRuns).join(" | ")).join("\n");
         return block.text || block.alt || block.type;
-      }).join("\\n");
+      }).join("\n");
       message.signature = role + "|" + JSON.stringify(blocks);
       message.estimatedBytes = JSON.stringify(message).length * 2;
       message.identity = messageIdentity(message);
@@ -435,23 +469,22 @@ export function createChatGPTAdapter({ doc = document, win = window } = {}) {
     for (let index = 1; index < messages.length; index += 1) {
       const previous = Number(messages[index - 1].positionFromBottom);
       const current = Number(messages[index].positionFromBottom);
-      if (Number.isFinite(previous) && Number.isFinite(current) && previous <= current + 1) {
+      if (!Number.isFinite(previous) || !Number.isFinite(current) || previous <= current + 1) {
         throw new ExtractionError("BATCH_ORDER_INVALID", "The page returned messages in an inconsistent visual order.");
       }
     }
-    return { messages, loading: loadingState() };
+    return { messages, loading: loadingState(), unresolvedContent: false };
   };
 
   return {
     async begin() {
       ensureObservers();
-      const initial = {
+      return {
         top: Number(container.scrollTop || 0),
         scrollHeight: Number(container.scrollHeight || 0),
         clientHeight: Number(container.clientHeight || 0),
         anchor: findAnchor(root, container, win)
       };
-      return initial;
     },
     async moveToEnd() {
       container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
@@ -469,9 +502,10 @@ export function createChatGPTAdapter({ doc = document, win = window } = {}) {
           container.scrollHeight,
           container.clientHeight,
           safeQueryAll(root, TURN_SELECTOR).length,
-          safeQueryAll(root, ROLE_SELECTOR).length
+          safeQueryAll(root, ROLE_SELECTOR).length,
+          loadingState()
         ].join(":");
-        stableSamples = current === previous && Date.now() - lastChangeAt >= 350 ? stableSamples + 1 : 0;
+        stableSamples = current === previous && Date.now() - lastChangeAt >= 450 ? stableSamples + 1 : 0;
         previous = current;
         if (stableSamples >= 3) return;
         if (Date.now() - started > timeoutMs) {
@@ -480,20 +514,23 @@ export function createChatGPTAdapter({ doc = document, win = window } = {}) {
         await new Promise((resolve) => win.setTimeout(resolve, 45));
       }
     },
-    async getPosition() {
-      return position();
-    },
+    async getPosition() { return position(); },
     async getStatus() {
-      const generating = stopGeneration();
-      const loading = loadingState();
-      return { generating, loading, unresolvedContent: false };
+      return {
+        generating: stopGeneration(),
+        loading: loadingState(),
+        unresolvedContent: false
+      };
     },
-    async captureBatch() {
-      return capture();
+    async getMetadata() {
+      const heading = root.querySelector("h1");
+      const rawTitle = (heading && heading.textContent.trim()) || doc.title || "ChatGPT Conversation";
+      const title = rawTitle.replace(/\s*[|—-]\s*ChatGPT\s*$/i, "").trim().slice(0, 180);
+      return { title: title || "ChatGPT Conversation" };
     },
+    async captureBatch() { return capture(); },
     async scrollOlder(distance) {
-      const before = container.scrollTop;
-      container.scrollTop = Math.max(0, before - distance);
+      container.scrollTop = Math.max(0, Number(container.scrollTop || 0) - distance);
       noteChange();
     },
     async restore(initial) {
@@ -519,6 +556,12 @@ export function createChatGPTAdapter({ doc = document, win = window } = {}) {
       }
       const actual = Number(container.scrollTop || 0);
       return { ok: Math.abs(actual - target) <= 4 || (actual === 0 && target === 0), method: "height-delta" };
+    },
+    dispose() {
+      if (observer) observer.disconnect();
+      if (resizeObserver) resizeObserver.disconnect();
+      observer = null;
+      resizeObserver = null;
     }
   };
 }
@@ -528,8 +571,6 @@ export function isSupportedChatGPTUrl(value) {
     const url = new URL(value);
     if (url.protocol !== "https:") return false;
     if (!["chatgpt.com", "chat.openai.com"].includes(url.hostname)) return false;
-    return /\\/(c|g)\\//.test(url.pathname) || url.pathname.includes("/share/");
-  } catch {
-    return false;
-  }
+    return /\/(c|g)\//.test(url.pathname) || url.pathname.includes("/share/");
+  } catch { return false; }
 }

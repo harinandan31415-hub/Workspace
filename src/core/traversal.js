@@ -8,13 +8,15 @@ const DEFAULT_LIMITS = Object.freeze({
   maxBatches: 10000,
   maxDurationMs: 20 * 60 * 1000,
   settleTimeoutMs: 12000,
-  retriesPerScroll: 3
+  retriesPerScroll: 3,
+  scrollOverlapRatio: 0.6
 });
 
 export async function collectConversation(adapter, options = {}) {
   const limits = { ...DEFAULT_LIMITS, ...(options.limits || {}) };
   const signal = options.signal;
-  const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
+  const onProgress = typeof options.onProgress === "function" ? options.onProgress : async () => {};
+  const onBatch = typeof options.onBatch === "function" ? options.onBatch : async () => {};
   const startedAt = Date.now();
   const state = createCollectionState();
   let initial = null;
@@ -22,19 +24,21 @@ export async function collectConversation(adapter, options = {}) {
   let failure = null;
   let restored = false;
 
-  const progress = (phase, detail = {}) => onProgress({
-    phase,
-    batches: state.batches,
-    messages: state.ordered.length,
-    users: state.ordered.filter((message) => message.role === "user").length,
-    assistants: state.ordered.filter((message) => message.role === "assistant").length,
-    ...detail
-  });
+  const progress = async (phase, detail = {}) => {
+    await onProgress({
+      phase,
+      batches: state.batches,
+      messages: state.ordered.length,
+      users: state.ordered.filter((message) => message.role === "user").length,
+      assistants: state.ordered.filter((message) => message.role === "assistant").length,
+      ...detail
+    });
+  };
 
   try {
     throwIfAborted(signal);
     initial = await adapter.begin();
-    progress("loading-history");
+    await progress("loading-history");
     await adapter.moveToEnd();
     await adapter.waitForStable({ signal, timeoutMs: limits.settleTimeoutMs });
     throwIfAborted(signal);
@@ -51,29 +55,30 @@ export async function collectConversation(adapter, options = {}) {
       throw new ExtractionError("LOADING_UNRESOLVED", "ChatGPT is still loading conversation content.");
     }
 
-    progress("extracting", { atEnd: true });
+    await progress("extracting", { atEnd: true });
     let startReached = false;
     for (let index = 0; index < limits.maxBatches; index += 1) {
       throwIfAborted(signal);
       if (Date.now() - startedAt > limits.maxDurationMs) {
         throw new ExtractionError("TIME_LIMIT", "The export exceeded its safety time limit. No partial PDF was created.");
       }
+
       await adapter.waitForStable({ signal, timeoutMs: limits.settleTimeoutMs });
       const snapshot = await adapter.captureBatch();
       if (snapshot.loading) {
         throw new ExtractionError("LOADING_UNRESOLVED", "Conversation content was still loading during extraction.");
       }
-      if (!snapshot.messages.length) {
-        throw new ExtractionError("EMPTY_BATCH", "A conversation section contained no recognizable messages.");
-      }
-      const newMessages = mergeSnapshot(state, snapshot);
+      const fresh = mergeSnapshot(state, snapshot);
+
       if (state.ordered.length > limits.maxMessages) {
         throw new ExtractionError("MESSAGE_LIMIT", "The conversation exceeded the configured memory-safety limit. No partial PDF was created.");
       }
       if (state.estimatedBytes > limits.maxEstimatedBytes) {
         throw new ExtractionError("MEMORY_LIMIT", "The conversation exceeded the configured memory-safety limit. No partial PDF was created.");
       }
-      progress("extracting", { batchMessages: newMessages.length });
+
+      if (fresh.length) await onBatch(fresh);
+      await progress("extracting", { batchMessages: fresh.length });
 
       const before = await adapter.getPosition();
       if (before.atStart) {
@@ -82,9 +87,10 @@ export async function collectConversation(adapter, options = {}) {
       }
 
       let moved = false;
+      const distance = Math.max(120, Math.floor(before.clientHeight * (1 - limits.scrollOverlapRatio)));
       for (let retry = 0; retry < limits.retriesPerScroll; retry += 1) {
         throwIfAborted(signal);
-        await adapter.scrollOlder(Math.max(160, Math.floor(before.clientHeight * 0.72)));
+        await adapter.scrollOlder(distance);
         await adapter.waitForStable({ signal, timeoutMs: limits.settleTimeoutMs });
         const after = await adapter.getPosition();
         if (after.atStart || after.top < before.top - 1) {
@@ -107,9 +113,8 @@ export async function collectConversation(adapter, options = {}) {
 
     await adapter.waitForStable({ signal, timeoutMs: limits.settleTimeoutMs });
     const finalStatus = await adapter.getStatus();
-    const messages = state.ordered;
     const integrity = verifyIntegrity({
-      messages,
+      messages: state.ordered,
       batches: state.batches,
       startReached,
       endReached: true,
@@ -121,13 +126,16 @@ export async function collectConversation(adapter, options = {}) {
     if (!integrity.ok) {
       throw new ExtractionError("INTEGRITY_FAILED", "Conversation completeness checks failed. No PDF was created.", { errors: integrity.errors });
     }
+
+    const metadata = typeof adapter.getMetadata === "function" ? await adapter.getMetadata() : {};
     result = {
-      messages,
+      messages: options.includeMessages === false ? undefined : state.ordered,
       integrity: {
         ...integrity,
         elapsedMs: Date.now() - startedAt,
         collectionBytes: state.estimatedBytes
-      }
+      },
+      metadata
     };
   } catch (error) {
     failure = error instanceof ExtractionError
@@ -142,6 +150,9 @@ export async function collectConversation(adapter, options = {}) {
         restored = false;
       }
     }
+    if (typeof adapter.dispose === "function") {
+      try { adapter.dispose(); } catch { /* Best-effort observer cleanup. */ }
+    }
   }
 
   if (!restored) {
@@ -151,7 +162,7 @@ export async function collectConversation(adapter, options = {}) {
   if (!result) throw new ExtractionError("NO_RESULT", "No complete conversation export was produced.");
 
   result.integrity.scrollRestored = true;
-  progress("verified", { integrity: result.integrity });
+  await progress("verified", { integrity: result.integrity });
   return result;
 }
 

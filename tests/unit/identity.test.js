@@ -21,9 +21,10 @@ test("stable identities distinguish roles inside a shared turn", () => {
 });
 
 test("position fallback keeps identical repeated messages distinct", () => {
-  const first = { role: "user", positionFromBottom: 400, text: "repeat" };
-  const second = { role: "user", positionFromBottom: 200, text: "repeat" };
-  assert.notEqual(messageIdentity(first), messageIdentity(second));
+  assert.notEqual(
+    messageIdentity({ role: "user", positionFromBottom: 400 }),
+    messageIdentity({ role: "user", positionFromBottom: 200 })
+  );
 });
 
 test("overlapping snapshots deduplicate by identity, not text", () => {

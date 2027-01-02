@@ -19,12 +19,14 @@ function makeAdapter({ batches, generating = false, restoreOk = true, stallAt = 
       if (!result) return { messages: [] };
       return result;
     },
-    async scrollOlder(distance) {
+    async scrollOlder() {
       if (stallAt !== null && index >= stallAt) return;
       index += 1;
-      top = Math.max(0, top - distance);
+      top = Math.max(0, top - 250);
     },
     async restore() { restored = restoreOk; return { ok: restored }; },
+    async getMetadata() { return { title: "fixture" }; },
+    async dispose() {},
     get restored() { return restored; }
   };
 }
@@ -39,17 +41,37 @@ const msg = (role, id, position) => ({
   text: id
 });
 
-test("traverses oldest-to-newest and restores the starting position", async () => {
+test("traverses oldest-to-newest, streams batches, and restores the starting position", async () => {
   const adapter = makeAdapter({
     batches: [
       { messages: [msg("user", "u2", 200), msg("assistant", "a2", 100)] },
       { messages: [msg("user", "u1", 400), msg("assistant", "a1", 300), msg("user", "u2", 200), msg("assistant", "a2", 100)] }
     ]
   });
-  const result = await collectConversation(adapter, { limits: { settleTimeoutMs: 1000 } });
+  const streamed = [];
+  const result = await collectConversation(adapter, {
+    limits: { settleTimeoutMs: 1000, scrollOverlapRatio: 0 },
+    onBatch: async (batch) => streamed.push(...batch)
+  });
   assert.deepEqual(result.messages.map((item) => item.sourceId), ["u1", "a1", "u2", "a2"]);
+  assert.deepEqual(streamed.map((item) => item.sourceId), ["u2", "a2", "u1", "a1"]);
   assert.equal(result.integrity.scrollRestored, true);
   assert.equal(adapter.restored, true);
+});
+
+test("supports sending batches without retaining a second returned message array", async () => {
+  const adapter = makeAdapter({
+    batches: [{ messages: [msg("user", "u1", 100), msg("assistant", "a1", 50)] }]
+  });
+  const streamed = [];
+  const result = await collectConversation(adapter, {
+    includeMessages: false,
+    onBatch: async (batch) => streamed.push(...batch),
+    limits: { settleTimeoutMs: 1000 }
+  });
+  assert.equal(result.messages, undefined);
+  assert.equal(result.integrity.messageCount, 2);
+  assert.equal(streamed.length, 2);
 });
 
 test("does not export while the assistant is generating", async () => {
@@ -69,6 +91,20 @@ test("fails if history stalls before the beginning", async () => {
   await assert.rejects(
     collectConversation(adapter, { limits: { settleTimeoutMs: 1000, retriesPerScroll: 2 } }),
     (error) => error.code === "SCROLL_STALLED"
+  );
+  assert.equal(adapter.restored, true);
+});
+
+test("fails closed when adjacent batches do not overlap", async () => {
+  const adapter = makeAdapter({
+    batches: [
+      { messages: [msg("user", "u2", 200), msg("assistant", "a2", 100)] },
+      { messages: [msg("user", "u1", 400), msg("assistant", "a1", 300)] }
+    ]
+  });
+  await assert.rejects(
+    collectConversation(adapter, { limits: { settleTimeoutMs: 1000, scrollOverlapRatio: 0 } }),
+    (error) => error.code === "BATCH_OVERLAP_MISSING"
   );
   assert.equal(adapter.restored, true);
 });

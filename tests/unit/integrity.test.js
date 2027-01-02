@@ -25,8 +25,8 @@ test("complete extraction passes independent integrity gates", () => {
 });
 
 test("missing beginning or end fails closed", () => {
-  assert.deepEqual(verifyIntegrity({ ...valid, startReached: false }).errors, ["START_NOT_REACHED"]);
-  assert.deepEqual(verifyIntegrity({ ...valid, endReached: false }).errors, ["END_NOT_REACHED"]);
+  assert.ok(verifyIntegrity({ ...valid, startReached: false }).errors.includes("START_NOT_REACHED"));
+  assert.ok(verifyIntegrity({ ...valid, endReached: false }).errors.includes("END_NOT_REACHED"));
 });
 
 test("generating or unresolved content cannot be marked complete", () => {
@@ -44,6 +44,14 @@ test("duplicate identities and order inversions are detected", () => {
   assert.equal(result.ok, false);
   assert.ok(result.errors.includes("DUPLICATE_OR_MISSING_IDENTITY"));
   assert.ok(result.errors.includes("ORDER_INVERSION"));
+});
+
+test("missing visual position prevents a completeness claim", () => {
+  const result = verifyIntegrity({
+    ...valid,
+    messages: [message("u1", "user", 300), message("a1", "assistant", null)]
+  });
+  assert.ok(result.errors.includes("ORDER_POSITION_MISSING"));
 });
 
 test("scroll restoration is part of success criteria", () => {

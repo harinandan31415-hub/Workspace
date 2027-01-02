@@ -48,19 +48,22 @@ Develop a reliable, one-click Google Chrome Manifest V3 extension that extracts 
 - Default branch \`main\` has one initial README commit; it is read-only.
 - No existing pull requests, branches besides \`main\`, CI status checks, or workflow runs were found at project start.
 - Dedicated feature branch created from the exact \`main\` starting SHA.
-- First implementation commit established the manifest, popup shell, extraction core and unit tests.
-- Second implementation pass adds streamed batches, overlap/order gates, semantic DOM adapter improvements, PDF document definition, toolbar popup workflow, fixture-based browser tests, and architecture/security documentation.
+- Initial implementation covers Manifest V3, visible-DOM extraction, streamed traversal, independent integrity checks, PDFMake rendering, and unit/browser fixtures.
+- First GitHub Actions run failed before checkout completed: the repository uses SHA-256 Git object IDs, while the runner initialized its checkout with the default SHA-1 object format. The workflow now configures \`init.defaultObjectFormat=sha256\` before checkout; this fix awaits CI verification.
+- Corrected a null visual-position edge case in identity/completeness validation and ensured the PDF browser fixture creates its output directory.
 
 ## Current Checkpoint
-- Verified repository: \`harinandan31415-hub/Workspace\`.
-- Working branch: \`feature/chatgpt-conversation-pdf-exporter\`.
-- Previous code checkpoint: \`8f40fa1af054fe0d5db0435a06b9e54703206582f8861565eef662aaef4cb86e\`.
-- The current commit is being prepared; the final commit SHA and test outcomes must be added after actual verification.
-- Live ChatGPT compatibility remains unverified; the page DOM is an undocumented adapter boundary.
+- Repository: \`harinandan31415-hub/Workspace\`.
+- Branch: \`feature/chatgpt-conversation-pdf-exporter\`.
+- Previous verified code commit: \`9411968e80225022b11271f873e88e38c07691af5fffdee44f25ddcb58aa38e5\`.
+- Current changes address CI's SHA-256 checkout incompatibility and position validation; verify the resulting commit SHA after publishing.
+- Automated application tests have not yet completed. The earlier CI attempt failed in checkout, so none of the app steps ran.
+- Live ChatGPT compatibility remains unverified.
 
 ## Next Action
-Run local unit/syntax/security checks, build the unpacked extension and exercise the browser fixture suite. Fix failures before marking any validation item complete.
+Verify the SHA-256-configured CI checkout, then run and fix the unit tests, source audit, dependency audit, virtualized browser fixtures and extension build.
 
 ## Change History
 - 2027-01-02 — Initial goal recorded on the dedicated feature branch.
-- 2027-01-02 — Expanded implementation foundation and added independent extraction/PDF checks and browser fixtures. Completion remains ACTIVE pending execution evidence and live-site validation.
+- 2027-01-02 — Added the implementation foundation and browser fixtures; project remains active.
+- 2027-01-02 — Diagnosed the first CI failure as a SHA-256 repository checkout mismatch and prepared a pre-checkout format configuration.

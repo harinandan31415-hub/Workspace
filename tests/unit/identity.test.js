@@ -3,9 +3,7 @@ import assert from "node:assert/strict";
 import { createCollectionState, mergeSnapshot, messageIdentity } from "../../src/core/identity.js";
 
 const message = (role, sourceId, position, text) => ({
-  role,
-  sourceId,
-  positionFromBottom: position,
+  role, sourceId, positionFromBottom: position,
   signature: role + "|" + text,
   contentBlockCount: 1,
   estimatedBytes: text.length * 2,
@@ -25,6 +23,8 @@ test("position fallback keeps identical repeated messages distinct", () => {
     messageIdentity({ role: "user", positionFromBottom: 400 }),
     messageIdentity({ role: "user", positionFromBottom: 200 })
   );
+  assert.equal(messageIdentity({ role: "user", positionFromBottom: null }), null);
+  assert.equal(messageIdentity({ role: "user" }), null);
 });
 
 test("overlapping snapshots deduplicate by identity, not text", () => {

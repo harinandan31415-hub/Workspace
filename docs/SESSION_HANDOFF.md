@@ -6,10 +6,10 @@
 - Working branch: \`feature/chatgpt-conversation-pdf-exporter\`
 - Default branch: \`main\` (read-only; do not modify).
 - Starting commit: \`aa611f5cac0e4a6751f8f87175a0dbb145ec8b00431e30b798f6220411e08e91\`.
-- Previous code checkpoint: \`8f40fa1af054fe0d5db0435a06b9e54703206582f8861565eef662aaef4cb86e\`.
-- The next commit must be verified after tests are run.
+- Previous verified code commit: \`9411968e80225022b11271f873e88e38c07691af5fffdee44f25ddcb58aa38e5\`.
+- New commit for this handoff update must be verified after publication.
 - Pull requests: none; do not create one without explicit permission.
-- CI: no workflow run has yet been verified for the implementation branch.
+- Main remains unchanged at the original starting SHA.
 
 ## Implemented
 - Manifest V3 extension shell with \`activeTab\` and \`scripting\` only.
@@ -20,64 +20,43 @@
 - Completeness checks for identities, order, overlap, begin/end scroll boundaries, loading, generation state, resource ceilings and scroll restoration.
 - Local PDFMake document-definition builder and popup download flow using a Blob URL and temporary anchor.
 - Unit tests for identity, integrity, traversal and PDF document definitions.
-- Playwright virtualized DOM fixture for 600 messages, generation-state rejection and current-marker fallback.
+- Playwright virtualized DOM fixture for 600 messages, generation-state rejection, current-marker fallback, and a local PDF render/network smoke test.
 - Architecture and security documentation.
-
-## Files Added or Updated in the latest implementation pass
-- \`src/core/identity.js\`
-- \`src/core/integrity.js\`
-- \`src/core/traversal.js\`
-- \`src/content/chatgpt-adapter.js\`
-- \`src/content/agent-entry.js\`
-- \`src/pdf/document.js\`
-- \`extension/popup.js\`
-- \`extension/popup.html\`
-- \`scripts/build.mjs\`
-- \`scripts/lint.mjs\`
-- \`scripts/security-audit.mjs\`
-- \`tests/unit/identity.test.js\`
-- \`tests/unit/integrity.test.js\`
-- \`tests/unit/traversal.test.js\`
-- \`tests/unit/pdf.test.js\`
-- \`tests/browser/bridge-entry.js\`
-- \`tests/browser/virtualized.spec.js\`
-- \`playwright.config.js\`
-- \`package.json\`
-- \`docs/ARCHITECTURE.md\`
-- \`docs/SECURITY.md\`
-- \`docs/ACTIVE_GOAL.md\`
-- \`docs/SESSION_HANDOFF.md\`
+- CI workflow restricted to the dedicated feature branch, with build, tests and source/dependency audit.
 
 ## Validation Evidence
-- Repository/branch and GitHub permissions were inspected.
-- Node 22.16.0 and npm 10.9.2 are available in the current local execution environment.
-- Network access to npm registry is unavailable in the current environment (DNS EAI_AGAIN); dependencies cannot presently be installed here.
-- No application test suite has yet been executed against the new implementation. Do not say tests passed until run in an environment with dependencies and Chromium installed.
-- Source CI workflow has been added, but the branch's Actions run list has not yet returned a run for the implementation commit.
-- A real signed-in ChatGPT browser session is not available through repository tools. Live-site behavior and scroll restoration remain unverified.
+- Repository/branch and GitHub permissions inspected; all project writes have remained on the feature branch.
+- Node 22.16.0 and npm 10.9.2 are available in the local execution environment.
+- Local npm registry access previously failed with DNS EAI_AGAIN; local dependency installation and app tests were not completed.
+- GitHub Actions run \`53303526408\` for commit \`9411968e80225022b11271f873e88e38c07691af5fffdee44f25ddcb58aa38e5\` failed at \`actions/checkout@v4\`, before setup-node, dependency installation, or any application test.
+- Job log diagnosis: the repository's commit IDs are 64-character SHA-256 IDs, but the runner's initial git repository used SHA-1 and checkout could not fetch the exact commit object ID.
+- A pre-checkout workflow step now sets \`git config --global init.defaultObjectFormat sha256\`; the rerun must verify that this resolves checkout.
+- A null-position check in core integrity was corrected; PDF browser fixture now creates its output directory. This code fix awaits CI run evidence.
+- No live signed-in ChatGPT browser session is connected; live adapter compatibility remains unverified.
 
 ## Security Status
 - Manifest requests only \`activeTab\` and \`scripting\`.
-- No runtime host permissions, account-history interfaces, cookies, tokens, persistent content storage, or telemetry are intended.
-- Source audit is implemented but not yet executed.
-- PDFMake \`0.3.16\` is pinned in package metadata and documented as MIT licensed. Transitive dependency resolution, lockfile generation, npm audit, and packaged-bundle review remain outstanding.
-- The popup is expected to remain open during export; closing it requests cancellation. Verify behavior in live Chrome.
+- No host permissions, account-history interfaces, cookies, tokens, persistent content storage, telemetry, or content-bearing logs are intended.
+- PDFMake \`0.3.16\` is pinned and MIT licensed.
+- Source audit, full npm audit, packaged-bundle review, and transitive lockfile review remain pending successful CI.
+- The popup must remain open during an export; closing it requests cancellation.
 
 ## Known Limitations / Risks
 - ChatGPT DOM attributes are undocumented and may change. Selectors are isolated in one adapter.
-- Scroll top/end and adjacent batch overlap are observable evidence, not an authoritative server-side expected-message count. The extension must not claim compatibility outside the scenarios proven by the live interface.
-- Math is preserved as source notation rather than typeset TeX.
-- Images are captured only from already-loaded DOM images that can be rasterized locally. SVG, canvas, video, audio and iframe content receive explicit notices.
-- The popup retains normalized message objects in memory until PDF creation; resource limits apply.
-- Browser-level download initiation and generated PDF quality still need validation.
+- Scroll top/end and batch overlap are observable evidence, not an authoritative server-side expected-message count. A passing fixture run cannot prove live completeness.
+- Math is preserved as source notation rather than rendered TeX.
+- Images are embedded only if already loaded and safely canvas-readable. SVG, canvas, video, audio and iframe content receive explicit notices.
+- Memory ceilings are safeguards, not guarantees that every conversation below the limits will export.
+- Browser download initiation and generated PDF quality require successful browser tests.
 
 ## Blockers
-- npm dependency installation is currently blocked by unavailable registry DNS in the local execution container.
+- Local npm package registry DNS was unavailable during prior dependency installation attempt.
+- GitHub Actions checkout needed explicit SHA-256 format configuration; fix awaits rerun.
 - No live authenticated ChatGPT test environment is connected.
 
 ## Next Action
-1. Restore network/dependency access and run \`npm install\`.
-2. Run \`npm run lint\`, \`npm test\`, \`npm run audit:source\`, \`npm run audit\`, \`npm run test:browser\` and \`npm run build\`.
-3. Fix all failures, inspect PDF output and the unpacked artifact, and re-run checks.
-4. Perform the live ChatGPT test in Chrome with an authorized account before claiming compatibility.
-5. Update this handoff and the active goal with the exact commit SHA and verified results.
+1. Verify CI checkout succeeds with SHA-256 repository format.
+2. Review and fix every failing unit, audit, browser and build step.
+3. Generate and commit a dependency lockfile; run the production dependency audit and inspect bundled assets.
+4. Perform a live authorized ChatGPT session smoke test, separately from fixture testing.
+5. Update this handoff and the active goal with exact commit and validation evidence.

@@ -6,8 +6,10 @@ export function messageIdentity(message) {
     throw new ExtractionError("UNKNOWN_ROLE", "A visible message has an unsupported role.");
   }
   if (message.sourceId) return "id:" + role + ":" + String(message.sourceId);
-  const position = Number(message.positionFromBottom);
-  if (Number.isFinite(position)) return "pos:" + role + ":" + Math.round(position * 2) / 2;
+  const position = message.positionFromBottom;
+  if (typeof position === "number" && Number.isFinite(position)) {
+    return "pos:" + role + ":" + Math.round(position * 2) / 2;
+  }
   return null;
 }
 
@@ -49,10 +51,10 @@ export function mergeSnapshot(state, snapshot) {
       if (existing.signature !== signature || existing.role !== message.role) {
         throw new ExtractionError("MESSAGE_CHANGED", "A previously captured message changed while history was loading.");
       }
-      if (!Number.isFinite(Number(message.positionFromBottom))) {
+      if (typeof message.positionFromBottom !== "number" || !Number.isFinite(message.positionFromBottom)) {
         throw new ExtractionError("ORDER_POSITION_MISSING", "A message lost its measurable position during extraction.");
       }
-      existing.positionFromBottom = Number(message.positionFromBottom);
+      existing.positionFromBottom = message.positionFromBottom;
       continue;
     }
 

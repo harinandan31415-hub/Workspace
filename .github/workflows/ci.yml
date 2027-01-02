@@ -14,11 +14,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # Workspace uses SHA-256 Git object IDs. Configure this before checkout
+      # because actions/checkout initializes its local repository itself.
+      - name: Configure Git SHA-256 object format
+        run: git config --global init.defaultObjectFormat sha256
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - name: Install pinned dependencies
         run: npm install --no-audit --no-fund
       - name: Syntax checks

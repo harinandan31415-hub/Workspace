@@ -1,9 +1,11 @@
 import { test, expect } from "@playwright/test";
 import { build } from "esbuild";
+import { mkdir } from "node:fs/promises";
 
 const definitionBundle = "test-results/pdf-document-bridge.js";
 
 test.beforeAll(async () => {
+  await mkdir("test-results", { recursive: true });
   await build({
     entryPoints: ["src/pdf/document.js"],
     bundle: true,

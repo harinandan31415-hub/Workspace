@@ -25,7 +25,8 @@ export function verifyIntegrity(input) {
     if (!message.identity || identities.has(message.identity)) errors.push("DUPLICATE_OR_MISSING_IDENTITY");
     identities.add(message.identity);
 
-    const position = Number(message.positionFromBottom);
+    const position = typeof message.positionFromBottom === "number"
+      ? message.positionFromBottom : NaN;
     if (!Number.isFinite(position)) {
       errors.push("ORDER_POSITION_MISSING");
     } else {

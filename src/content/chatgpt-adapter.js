@@ -10,7 +10,6 @@ const ROLE_SELECTOR = [
   '[data-chatgpt-search-unit-key$=":assistant"]'
 ].join(",");
 const TURN_SELECTOR = '[data-turn-key], [data-testid^="conversation-turn-"]';
-const UNIT_SELECTOR = '[data-chatgpt-search-unit-key$=":user"], [data-chatgpt-search-unit-key$=":assistant"]';
 
 function safeQueryAll(root, selector) {
   try { return Array.from(root.querySelectorAll(selector)); }
@@ -78,9 +77,8 @@ function visibleMessageElements(root, win) {
   for (const element of raw) {
     if (!element.hasAttribute("data-chatgpt-search-unit-key")) continue;
     const role = roleOf(element);
-    const turn = turnOf(element);
-    const key = stableTurnKey(turn);
-    if (key && role) unitTurnRoles.add(key + "|" + role);
+    const turnKey = stableTurnKey(turnOf(element));
+    if (turnKey && role) unitTurnRoles.add(turnKey + "|" + role);
   }
 
   const selected = new Map();
@@ -89,9 +87,9 @@ function visibleMessageElements(root, win) {
     if (!role || !isDisplayed(element, win)) continue;
     const turn = turnOf(element);
     const turnKey = stableTurnKey(turn);
-    if (!element.hasAttribute("data-chatgpt-search-unit-key") && turnKey && unitTurnRoles.has(turnKey + "|" + role)) {
-      continue;
-    }
+    if (!element.hasAttribute("data-chatgpt-search-unit-key")
+      && turnKey && unitTurnRoles.has(turnKey + "|" + role)) continue;
+
     const directId = element.getAttribute("data-message-id")
       || element.getAttribute("data-chatgpt-selection-message-id");
     const unitId = element.getAttribute("data-chatgpt-search-unit-key");
@@ -105,8 +103,8 @@ function visibleMessageElements(root, win) {
   }
 
   const byRoleAndTurn = new Set(Array.from(selected.values()).map((element) => {
-    const turn = turnOf(element);
-    return (stableTurnKey(turn) || "unknown") + "|" + roleOf(element);
+    const turnKey = stableTurnKey(turnOf(element)) || "unknown";
+    return turnKey + "|" + roleOf(element);
   }));
 
   for (const [selector, role] of [
@@ -114,9 +112,8 @@ function visibleMessageElements(root, win) {
     ['[data-markdown-text-style="assistant-message"]', "assistant"]
   ]) {
     for (const element of safeQueryAll(root, selector)) {
-      const turn = turnOf(element);
-      const turnKey = stableTurnKey(turn);
-      const groupKey = (turnKey || "unknown") + "|" + role;
+      const turnKey = stableTurnKey(turnOf(element)) || "unknown";
+      const groupKey = turnKey + "|" + role;
       if (!isDisplayed(element, win) || byRoleAndTurn.has(groupKey)) continue;
       selected.set("fallback|" + groupKey, element);
       byRoleAndTurn.add(groupKey);
@@ -131,7 +128,8 @@ function visibleMessageElements(root, win) {
 
 function sourceIdentifier(element, turn, role, roleIndex) {
   const direct = element.getAttribute("data-chatgpt-selection-message-id")
-    || element.getAttribute("data-message-id");
+    || element.getAttribute("data-message-id")
+    || (turn && turn.getAttribute("data-chatgpt-selection-message-id"));
   const unit = element.getAttribute("data-chatgpt-search-unit-key");
   if (direct) return "message-" + direct + "-" + role;
   if (unit) return "unit-" + unit;
@@ -159,6 +157,15 @@ function safeLink(href, doc) {
   } catch { return null; }
 }
 
+function mathText(element) {
+  const annotation = element.querySelector('annotation[encoding="application/x-tex"], annotation[encoding="application/tex"]');
+  if (annotation && annotation.textContent.trim()) return annotation.textContent.trim();
+  const aria = element.getAttribute("aria-label");
+  if (aria && aria.trim()) return aria.trim();
+  const text = element.textContent.trim();
+  return text || null;
+}
+
 function inlineRuns(node, doc) {
   const runs = [];
   const visit = (child, marks = {}) => {
@@ -176,11 +183,15 @@ function inlineRuns(node, doc) {
       runs.push({ text: "\n", ...marks });
       return;
     }
+    if (tag === "math" || element.classList.contains("katex")) {
+      runs.push({ text: "[Equation: " + (mathText(element) || "notation unavailable") + "]", ...marks });
+      return;
+    }
     if (tag === "img") {
       runs.push({ text: "[Image: " + (element.getAttribute("alt") || "image") + "]", ...marks });
       return;
     }
-    if (tag === "svg" || tag === "canvas" || tag === "video" || tag === "audio" || tag === "iframe") {
+    if (["svg", "canvas", "video", "audio", "iframe"].includes(tag)) {
       runs.push({ text: "[Embedded " + tag + " content is represented by this notice.]", ...marks });
       return;
     }
@@ -215,15 +226,6 @@ function captureImage(element, doc) {
     context.drawImage(element, 0, 0, canvas.width, canvas.height);
     return canvas.toDataURL("image/png");
   } catch { return null; }
-}
-
-function mathText(element) {
-  const annotation = element.querySelector('annotation[encoding="application/x-tex"], annotation[encoding="application/tex"]');
-  if (annotation && annotation.textContent.trim()) return annotation.textContent.trim();
-  const aria = element.getAttribute("aria-label");
-  if (aria && aria.trim()) return aria.trim();
-  const text = element.textContent.trim();
-  return text || null;
 }
 
 function extractBlocks(root, doc) {
@@ -293,10 +295,10 @@ function extractBlocks(root, doc) {
       blocks.push({ type: "notice", text: "[Embedded " + tag + " content is not available as a static local image.]" });
       return;
     }
-    if (tag === "math" || element.classList.contains("katex-display") || element.querySelector("annotation[encoding='application/x-tex']")) {
+    if (tag === "math" || element.classList.contains("katex-display") || element.classList.contains("katex")
+      || element.querySelector("annotation[encoding='application/x-tex']")) {
       flushParagraph();
-      const value = mathText(element);
-      blocks.push({ type: "math", tex: value || "[Mathematical notation could not be read from the visible page.]" });
+      blocks.push({ type: "math", tex: mathText(element) || "[Mathematical notation could not be read from the visible page.]" });
       return;
     }
     if (tag === "hr") {
@@ -324,9 +326,7 @@ function extractBlocks(root, doc) {
     if (child.nodeType === 3) {
       const text = child.nodeValue.replace(/[\t\r\n ]+/g, " ");
       if (text.trim()) paragraph.push({ text });
-    } else if (child.nodeType === 1) {
-      processBlock(child);
-    }
+    } else if (child.nodeType === 1) processBlock(child);
   }
   flushParagraph();
   return blocks;
@@ -346,21 +346,21 @@ function timestampFor(element, turn) {
 function findAnchor(root, container, win) {
   const containerRect = container.getBoundingClientRect();
   const messages = visibleMessageElements(root, win);
-  const anchor = messages.find((message) => {
-    const rect = message.getBoundingClientRect();
+  const message = messages.find((element) => {
+    const rect = element.getBoundingClientRect();
     return rect.bottom >= containerRect.top && rect.top <= containerRect.bottom;
   });
-  if (!anchor) return null;
-  const turn = turnOf(anchor);
+  if (!message) return null;
+  const turn = turnOf(message);
   if (turn && turn.hasAttribute("data-turn-key")) {
     return {
       attribute: "data-turn-key",
       value: turn.getAttribute("data-turn-key"),
-      top: anchor.getBoundingClientRect().top - containerRect.top
+      top: turn.getBoundingClientRect().top - containerRect.top
     };
   }
-  const id = anchor.getAttribute("data-message-id");
-  return id ? { attribute: "data-message-id", value: id, top: anchor.getBoundingClientRect().top - containerRect.top } : null;
+  const id = message.getAttribute("data-message-id");
+  return id ? { attribute: "data-message-id", value: id, top: message.getBoundingClientRect().top - containerRect.top } : null;
 }
 
 export function createChatGPTAdapter({ doc = document, win = window } = {}) {
@@ -399,19 +399,17 @@ export function createChatGPTAdapter({ doc = document, win = window } = {}) {
     const label = (button.getAttribute("aria-label") || "")
       + " " + (button.getAttribute("data-testid") || "")
       + " " + button.textContent;
-    return /stop[- ]?(generating|streaming|response)|stop response/i.test(label);
+    return /stop[- ]?(generating|streaming|response)|stop response/i.test(label)
+      || /stop[-_]?button/i.test(button.getAttribute("data-testid") || "");
   });
 
-  const loadingState = () => {
-    const selectors = [
-      '[aria-busy="true"]',
-      '[data-is-streaming="true"]',
-      '[data-testid*="skeleton"]',
-      '[data-testid*="loading-indicator"]',
-      '[data-testid*="history-loading"]'
-    ];
-    return selectors.some((selector) => Boolean(root.querySelector(selector)));
-  };
+  const loadingState = () => [
+    '[aria-busy="true"]',
+    '[data-is-streaming="true"]',
+    '[data-testid*="skeleton"]',
+    '[data-testid*="loading-indicator"]',
+    '[data-testid*="history-loading"]'
+  ].some((selector) => Boolean(root.querySelector(selector)));
 
   const capture = () => {
     const elements = visibleMessageElements(root, win);

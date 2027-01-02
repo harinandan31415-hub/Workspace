@@ -2,16 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { collectConversation } from "../../src/core/traversal.js";
 
-function makeAdapter({ batches, generating = false, restoreOk = true, stallAt = null } = {}) {
+function makeAdapter({ batches, generating = false, restoreOk = true, stallAt = null, small = false } = {}) {
   let index = 0;
-  let top = 500;
+  let top = small ? 0 : 500;
+  const max = small ? 0 : 500;
   let restored = false;
   return {
     async begin() { return { top: 220, scrollHeight: 700, clientHeight: 200 }; },
-    async moveToEnd() { top = 500; },
+    async moveToEnd() { top = max; },
     async waitForStable() {},
     async getPosition() {
-      return { top, max: 500, clientHeight: 200, atStart: top <= 0, atEnd: top >= 500 };
+      return { top, max, clientHeight: 200, atStart: top <= 0, atEnd: top >= max - 1 };
     },
     async getStatus() { return { generating, loading: false, unresolvedContent: false }; },
     async captureBatch() {
@@ -22,7 +23,7 @@ function makeAdapter({ batches, generating = false, restoreOk = true, stallAt = 
     async scrollOlder() {
       if (stallAt !== null && index >= stallAt) return;
       index += 1;
-      top = Math.max(0, top - 250);
+      top = 0;
     },
     async restore() { restored = restoreOk; return { ok: restored }; },
     async getMetadata() { return { title: "fixture" }; },
@@ -59,8 +60,9 @@ test("traverses oldest-to-newest, streams batches, and restores the starting pos
   assert.equal(adapter.restored, true);
 });
 
-test("supports sending batches without retaining a second returned message array", async () => {
+test("supports streaming without retaining a returned copy of all messages", async () => {
   const adapter = makeAdapter({
+    small: true,
     batches: [{ messages: [msg("user", "u1", 100), msg("assistant", "a1", 50)] }]
   });
   const streamed = [];
@@ -111,6 +113,7 @@ test("fails closed when adjacent batches do not overlap", async () => {
 
 test("scroll restoration failure overrides an otherwise successful capture", async () => {
   const adapter = makeAdapter({
+    small: true,
     batches: [{ messages: [msg("user", "u1", 100)] }],
     restoreOk: false
   });

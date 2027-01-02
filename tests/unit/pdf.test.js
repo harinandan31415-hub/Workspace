@@ -16,6 +16,7 @@ const messages = [
     positionFromBottom: 200,
     blocks: [
       { type: "heading", level: 2, runs: [{ text: "Details" }] },
+      { type: "list", ordered: false, items: [[{ type: "paragraph", runs: [{ text: "one" }] }]] },
       { type: "code", language: "js", text: "const x = 1;\\nconsole.log(x);" },
       { type: "table", rows: [[{ text: "A" }, { text: "B" }], [{ text: "1" }, { text: "2" }]] },
       { type: "quote", blocks: [{ type: "paragraph", runs: [{ text: "quoted" }] }] },
@@ -44,7 +45,7 @@ test("PDF document definition preserves structured blocks and metadata", () => {
   assert.equal(definition.pageSize, "A4");
   assert.ok(definition.footer);
   assert.ok(definition.content.some((item) => item.table));
-  assert.ok(definition.content.some((item) => item.ol || item.ul));
+  assert.ok(definition.content.some((item) => item.ul || item.ol));
   const code = definition.content.find((item) => item.stack?.some((child) => child.style === "codeBlock"));
   assert.ok(code);
   assert.ok(definition.content.some((item) => item.text === "Equation (source notation): x^2 + y^2"));
@@ -64,6 +65,6 @@ test("PDF gate preserves distinct identical messages rather than text-deduplicat
   assert.equal(verifyMessagesForPdf(copies).ok, true);
 });
 
-test("generated filename is filesystem-safe", () => {
+test("generated filename strips path and traversal punctuation", () => {
   assert.equal(makePdfFilename("../../bad:name", new Date("2027-01-02T00:00:00Z")), "bad name - 2027-01-02.pdf");
 });

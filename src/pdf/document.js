@@ -28,8 +28,8 @@ function inlineContent(runs) {
   });
 }
 
-function paragraphNode(runs, style = "body") {
-  return { text: inlineContent(runs), style, margin: [0, 0, 0, 7] };
+function paragraphNode(runs) {
+  return { text: inlineContent(runs), style: "body", margin: [0, 0, 0, 7] };
 }
 
 function listItemContent(itemBlocks) {
@@ -113,8 +113,7 @@ function blocksToContent(blocks) {
           stack: blocksToContent(block.blocks),
           margin: [12, 4, 4, 9],
           color: "#57606a",
-          italics: true,
-          background: "#f6f8fa"
+          italics: true
         });
         break;
       case "math":
@@ -140,7 +139,10 @@ function blocksToContent(blocks) {
         result.push({ text: String(block.text || "[Content unavailable]"), style: "notice" });
         break;
       case "divider":
-        result.push({ canvas: [{ type: "line", x1: 0, y1: 2, x2: 470, y2: 2, lineWidth: 0.5, lineColor: "#d0d7de" }], margin: [0, 5, 0, 9] });
+        result.push({
+          canvas: [{ type: "line", x1: 0, y1: 2, x2: 470, y2: 2, lineWidth: 0.5, lineColor: "#d0d7de" }],
+          margin: [0, 5, 0, 9]
+        });
         break;
       default:
         result.push({ text: "[Unsupported message content: " + String(block.type || "unknown") + "]", style: "notice" });
@@ -156,17 +158,23 @@ export function verifyMessagesForPdf(messages, expectedIntegrity) {
   let previous = Infinity;
   let users = 0;
   let assistants = 0;
+
   for (const message of Array.isArray(messages) ? messages : []) {
     if (!message || !["user", "assistant"].includes(message.role)) errors.push("UNKNOWN_ROLE");
     else if (message.role === "user") users += 1;
     else assistants += 1;
+
     if (!message.identity || ids.has(message.identity)) errors.push("DUPLICATE_OR_MISSING_IDENTITY");
     ids.add(message.identity);
-    const position = Number(message.positionFromBottom);
+
+    const position = message && typeof message.positionFromBottom === "number"
+      ? message.positionFromBottom : NaN;
     if (!Number.isFinite(position) || position >= previous) errors.push("ORDER_INVALID");
     previous = position;
+
     if (!Array.isArray(message.blocks) || !message.blocks.length) errors.push("MESSAGE_BLOCKS_MISSING");
   }
+
   if (expectedIntegrity) {
     if (expectedIntegrity.ok !== true) errors.push("EXTRACTION_INTEGRITY_FAILED");
     if (expectedIntegrity.messageCount !== messages.length) errors.push("MESSAGE_COUNT_MISMATCH");
@@ -199,9 +207,7 @@ export function buildDocumentDefinition(messages, metadata = {}, exportedAt = ne
       margin: [0, 11, 0, 5],
       keepWithNext: true
     });
-    if (message.timestamp) {
-      content.push({ text: String(message.timestamp), style: "timestamp", margin: [0, 0, 0, 4] });
-    }
+    if (message.timestamp) content.push({ text: String(message.timestamp), style: "timestamp", margin: [0, 0, 0, 4] });
     content.push(...blocksToContent(message.blocks));
   }
 
@@ -227,11 +233,10 @@ export function buildDocumentDefinition(messages, metadata = {}, exportedAt = ne
       codeLanguage: { fontSize: 7, color: "#656d76", margin: [0, 0, 0, 3] },
       codeBlock: { fontSize: 7.4, color: "#24292f", fillColor: "#f6f8fa", lineHeight: 1.2 },
       caption: { fontSize: 7, italics: true, color: "#656d76", alignment: "center" },
-      quote: { color: "#57606a", italics: true },
       mathNotice: { fontSize: 8, color: "#57606a", italics: true, margin: [0, 4, 0, 8] },
       notice: { fontSize: 8, color: "#9a6700", italics: true, margin: [0, 3, 0, 7] }
     },
-    header: (currentPage) => ({
+    header: () => ({
       text: "ChatGPT conversation transcript",
       alignment: "right",
       fontSize: 7,
@@ -253,6 +258,7 @@ export function makePdfFilename(title, date = new Date()) {
   const safe = String(title || "ChatGPT Conversation")
     .normalize("NFKC")
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ")
+    .replace(/(?:^|\s)\.+(?=\s|$)/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 80) || "ChatGPT Conversation";

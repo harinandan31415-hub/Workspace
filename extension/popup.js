@@ -29,17 +29,15 @@ function setStatus(status, detail = "", progress = null) {
 }
 
 function clearConversation() {
-  if (Array.isArray(messages)) {
-    for (const message of messages) {
-      if (message && Array.isArray(message.blocks)) {
-        for (const block of message.blocks) {
-          if (block && typeof block.data === "string" && block.data.startsWith("data:image/")) block.data = "";
-        }
-        message.blocks.length = 0;
+  for (const message of messages) {
+    if (message && Array.isArray(message.blocks)) {
+      for (const block of message.blocks) {
+        if (block && typeof block.data === "string" && block.data.startsWith("data:image/")) block.data = "";
       }
+      message.blocks.length = 0;
     }
-    messages.length = 0;
   }
+  messages.length = 0;
   messages = [];
   integrityReport = null;
   metadata = {};
@@ -50,6 +48,14 @@ function fail(message) {
   generatingPdf = false;
   cancelButton.disabled = true;
   setStatus("Export failed", message);
+  clearConversation();
+}
+
+function cancelCompleted() {
+  finished = true;
+  generatingPdf = false;
+  cancelButton.disabled = true;
+  setStatus("Export cancelled", "No PDF was created. The page adapter has restored the original conversation position.");
   clearConversation();
 }
 
@@ -65,7 +71,7 @@ async function cancelExport() {
   }
 }
 
-function safePageTitle(tab) {
+function supportedChatGPTTab(tab) {
   try {
     const url = new URL(tab.url || "");
     if (url.protocol !== "https:" || !["chatgpt.com", "chat.openai.com"].includes(url.hostname)) return false;
@@ -82,7 +88,7 @@ async function startExport() {
       fail("The active browser tab could not be accessed.");
       return;
     }
-    if (!safePageTitle(tab)) {
+    if (!supportedChatGPTTab(tab)) {
       fail("Open a conversation on chatgpt.com or chat.openai.com, then click the extension icon.");
       return;
     }
@@ -105,7 +111,6 @@ async function generatePdf(report, suppliedMetadata) {
   cancelButton.disabled = true;
   integrityReport = report;
   metadata = suppliedMetadata || {};
-  setStatus("Verifying completeness", "Checking message totals, order, identity, boundaries, and scroll restoration…");
 
   const verification = verifyMessagesForPdf(messages, integrityReport);
   if (!verification.ok) {
@@ -121,7 +126,7 @@ async function generatePdf(report, suppliedMetadata) {
     }, new Date());
     const blob = await window.pdfMake.createPdf(definition).getBlob();
     if (cancelling || finished) {
-      fail("The export was cancelled before the download started.");
+      cancelCompleted();
       return;
     }
     if (!(blob instanceof Blob) || blob.size < 100) {
@@ -168,9 +173,8 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     };
     const users = Number(message.users || 0);
     const assistants = Number(message.assistants || 0);
-    const counts = users + assistants;
     setStatus(phases[message.phase] || "Processing conversation",
-      counts + " messages captured · " + Number(message.batches || 0) + " batches processed");
+      (users + assistants) + " messages captured · " + Number(message.batches || 0) + " batches processed");
   } else if (message.type === "CGE_BATCH") {
     if (!Array.isArray(message.messages) || message.messages.some((item) => !item || typeof item !== "object")) {
       fail("The page adapter returned an invalid message batch.");
@@ -186,7 +190,8 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     if (finished || cancelling) return;
     void generatePdf(message.integrity || {}, message.metadata || {});
   } else if (message.type === "CGE_ERROR") {
-    fail(message.message || "The extraction adapter reported an error. No PDF was created.");
+    if (message.code === "CANCELLED" || cancelling) cancelCompleted();
+    else fail(message.message || "The extraction adapter reported an error. No PDF was created.");
   }
 });
 
@@ -200,9 +205,8 @@ cancelButton.addEventListener("click", () => {
 
 window.addEventListener("pagehide", () => {
   if (!finished && tabId !== null) {
-    try {
-      void chrome.tabs.sendMessage(tabId, { type: "CGE_CANCEL", jobId });
-    } catch { /* Closing the popup must not block the browser. */ }
+    try { void chrome.tabs.sendMessage(tabId, { type: "CGE_CANCEL", jobId }); }
+    catch { /* Closing the popup must not block the browser. */ }
   }
   clearConversation();
   if (objectUrl) URL.revokeObjectURL(objectUrl);

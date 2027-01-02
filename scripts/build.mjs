@@ -23,6 +23,17 @@ await build({
   minify: true
 });
 
+await build({
+  entryPoints: [fromRoot("extension", "popup.js")],
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: ["chrome120"],
+  outfile: fromRoot("dist", "popup.bundle.js"),
+  sourcemap: false,
+  minify: true
+});
+
 const packageJson = JSON.parse(await readFile(fromRoot("node_modules", "pdfmake", "package.json"), "utf8"));
 if (packageJson.version !== "0.3.16") throw new Error("Unexpected pdfmake version. Expected 0.3.16.");
 await copyFile(fromRoot("node_modules", "pdfmake", "build", "pdfmake.min.js"), fromRoot("dist", "vendor", "pdfmake.min.js"));

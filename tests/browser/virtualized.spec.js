@@ -121,7 +121,7 @@ test("detects a generating response and restores the starting position", async (
 test("supports the newer user-bubble and assistant-markdown DOM fallback", async ({ page }) => {
   await page.setContent(
     '<main data-thread-find-target="conversation" style="height:700px;overflow:auto">' +
-    '<article data-turn-key="modern-1">' +
+    '<article data-turn-key="modern-1" style="height:1100px">' +
     '<div data-chatgpt-search-unit-key="modern-1:0:user"><div data-user-message-bubble="true"><p>Question</p></div></div>' +
     '<h4 data-conversation-role="assistant">Assistant</h4>' +
     '<div data-markdown-text-style="assistant-message"><p>Answer with <strong>formatting</strong>.</p></div>' +
